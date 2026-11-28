@@ -10,6 +10,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.11.0] — 2026-11-28
+### Agregado
+- **«Gex - Put/Call Walls»: nivel secundario (Wall 2).** Para cada ETF (QQQ y SPY) se dibuja, más fino y punteado, el segundo strike más fuerte de calls (Call Wall 2) y de puts (Put Wall 2) si tiene al menos la mitad del GEX del primero, está a más de 2 strikes de Call Wall, Put Wall y Top GEX, y no es el mismo strike en ambos lados (si empatan queda el de mayor GEX). Zero Gamma no cuenta.
+- **⚡ de doble fuerza.** Si el segundo strike cae exactamente en el mismo strike que un nivel ya dibujado, no se pinta otra línea: ese nivel muestra ⚡ en su etiqueta (por ejemplo «SPY Call Wall ⚡»). También lleva ⚡ la Wall 2 que sobrevive a un empate call/put.
+### Cambiado
+- El Pine sube a la versión 2 del manifiesto (se actualiza en el gráfico). Los inputs nuevos van al final: los ajustes guardados de los inputs de siempre no se mueven.
+- `expresionAplicar` ya no adivina `in_N` para inputs que el Pine del gráfico no tiene: si el Pine es el viejo, solo escribe los 8 niveles de siempre.
+### Notas
+- Los 8 niveles de siempre (Call Wall, Put Wall, Top GEX y Zero Gamma, de QQQ y SPY) no cambian. No cambia las órdenes.
+
 ## [0.10.70] — 2026-11-26
 ### Cambiado
 - **El botón de algoritmos del menú** deja de ser el ojo y pasa a ✨ (sigue midiendo 34×34 y abre o cierra el panel igual). Cerrado se ve como una esfera 3D con tinte iris. Al abrir el panel queda presionado suave, con un anillo iris fino detrás (verde Profito `#c8e810`, violeta y cian) y una transición de unos 0,4 s.
