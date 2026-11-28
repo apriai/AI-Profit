@@ -43,7 +43,15 @@ export const INPUTS = [
   ['QQQ Call Wall', 'qqqCall'], ['QQQ Put Wall', 'qqqPut'], ['QQQ Top GEX', 'qqqTop'],
   ['SPY Call Wall', 'spyCall'], ['SPY Put Wall', 'spyPut'], ['SPY Top GEX', 'spyTop'],
   ['QQQ Zero Gamma', 'qqqZG'], ['SPY Zero Gamma', 'spyZG'],
+  // Wall 2: appended so the original 8 keep their names and order (in_1..in_8).
+  ['QQQ Call Wall 2', 'qqqCall2'], ['QQQ Put Wall 2', 'qqqPut2'],
+  ['SPY Call Wall 2', 'spyCall2'], ['SPY Put Wall 2', 'spyPut2'],
+  // v2: bitmask of levels with "double strength" (1 call wall, 2 put wall, 4 top GEX, 8 call wall 2, 16 put wall 2).
+  ['QQQ Double flags', 'qqqFlags'], ['SPY Double flags', 'spyFlags'],
 ];
+// Everything after the original 8 is optional: if the chart's Pine has no input with that name it is skipped
+// (never written to an in_N guess). Keep this count in sync with the original 8 above.
+export const INPUTS_BASE = 8;
 
 const FMT = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -132,6 +140,52 @@ function mejor(mapa, valor) {
   return k;
 }
 
+// 2nd-biggest strike by `valor`, kept only if |GEX| >= 50% of #1 and more than 2 strikes from every
+// already-drawn level for that ETF (Call Wall 1, Put Wall 1, Top GEX). Equality counts as the same zone.
+// paso = 1 (QQQ/SPY 0DTE are $1 strikes): skip if |k2 − level| ≤ 2. Returns null when the rule fails.
+function segundo(mapa, valor, k1, ocupados, paso = 1) {
+  if (k1 == null) return null;
+  let k = null; let v = -Infinity;
+  for (const [strike, x] of mapa) {
+    if (strike === k1) continue;
+    const s = valor(x);
+    if (s > v) { v = s; k = strike; }
+  }
+  if (k == null) return null;
+  const g1 = valor(mapa.get(k1));
+  const g2 = valor(mapa.get(k));
+  if (!(g2 > 0) || !(g2 >= 0.5 * g1)) return null; // a side with no GEX at all (g2 = 0) never gets a Wall 2
+  for (const n of ocupados) {
+    if (n == null) continue;
+    if (Math.abs(k - n) <= 2 * paso) return null;
+  }
+  return k;
+}
+
+// v2 "double strength": the 2nd-biggest strike (>= 50% of #1, same test as segundo) sits on the EXACT same strike as a
+// level already drawn (Call Wall 1, Put Wall 1, Top GEX). Within 2 strikes but not equal does NOT count. Returns the strike or null.
+function duplicado(mapa, valor, k1, ocupados) {
+  if (k1 == null) return null;
+  let k = null; let v = -Infinity;
+  for (const [strike, x] of mapa) {
+    if (strike === k1) continue;
+    const s = valor(x);
+    if (s > v) { v = s; k = strike; }
+  }
+  if (k == null) return null;
+  const g2 = valor(mapa.get(k));
+  if (!(g2 > 0) || !(g2 >= 0.5 * valor(mapa.get(k1)))) return null;
+  return ocupados.some(n => n != null && n === k) ? k : null;
+}
+
+// If Call Wall 2 and Put Wall 2 land on the same strike, keep only the side with larger |GEX|.
+function desempateMismoStrike(mapa, call2, put2) {
+  if (call2 == null || put2 == null || call2 !== put2) return { call2, put2 };
+  const x = mapa.get(call2) || { call: 0, put: 0 };
+  if (Math.abs(x.put) > x.call) return { call2: null, put2 };
+  return { call2, put2: null };
+}
+
 export function zeroGamma(contratos, spot, r = R) {
   const rejilla = [];
   for (let i = -PASOS_ZG; i <= PASOS_ZG; i++) {
@@ -159,7 +213,7 @@ export function zeroGamma(contratos, spot, r = R) {
 
 export function nivelesEtf(json, ahora, r = R, claveVence) {
   const { spot, contratos, vence } = contratosDeVencimiento(json, ahora, claveVence || hoyET(ahora));
-  if (!contratos.length) return { spot, contratos: 0, call: null, put: null, top: null, zeroGamma: null, zgMs: 0, vence };
+  if (!contratos.length) return { spot, contratos: 0, call: null, put: null, top: null, call2: null, put2: null, flags: 0, zeroGamma: null, zgMs: 0, vence };
   const porStrike = new Map();
   for (const c of contratos) {
     const gamma = c.gamma > 0 ? c.gamma : gammaBS(spot, c.strike, c.iv, c.T, r);
@@ -168,12 +222,31 @@ export function nivelesEtf(json, ahora, r = R, claveVence) {
     if (c.tipo === 'C') x.call += g; else x.put -= g;
     porStrike.set(c.strike, x);
   }
+  const call = mejor(porStrike, x => x.call);
+  const put = mejor(porStrike, x => Math.abs(x.put));
+  const top = mejor(porStrike, x => Math.abs(x.call + x.put));
+  const ocupados = [call, put, top];
+  const c2 = segundo(porStrike, x => x.call, call, ocupados);
+  const p2 = segundo(porStrike, x => Math.abs(x.put), put, ocupados);
+  const w2 = desempateMismoStrike(porStrike, c2, p2);
+  // v2 flags (bits): 1 call wall, 2 put wall, 4 top GEX, 8 call wall 2, 16 put wall 2.
+  let flags = 0;
+  for (const k of [duplicado(porStrike, x => x.call, call, ocupados), duplicado(porStrike, x => Math.abs(x.put), put, ocupados)]) {
+    if (k == null) continue;
+    if (k === call) flags |= 1;
+    if (k === put) flags |= 2;
+    if (k === top) flags |= 4;
+  }
+  if (c2 != null && c2 === p2) flags |= (w2.call2 != null ? 8 : 16); // same-strike tie: the surviving Wall 2 is the doubled one
   return {
     spot,
     contratos: contratos.length,
-    call: mejor(porStrike, x => x.call),
-    put: mejor(porStrike, x => Math.abs(x.put)),
-    top: mejor(porStrike, x => Math.abs(x.call + x.put)),
+    call,
+    put,
+    top,
+    call2: w2.call2,
+    put2: w2.put2,
+    flags,
     ...(() => { const t = Date.now(); const zg = zeroGamma(contratos, spot, r); return { zeroGamma: zg, zgMs: Date.now() - t }; })(),
     vence,
   };
@@ -191,6 +264,9 @@ export function valoresInputs(q, s) {
     qqqCall: r2(q && q.call), qqqPut: r2(q && q.put), qqqTop: r2(q && q.top),
     spyCall: r2(s && s.call), spyPut: r2(s && s.put), spyTop: r2(s && s.top),
     qqqZG: r2(q && q.zeroGamma), spyZG: r2(s && s.zeroGamma),
+    qqqCall2: r2(q && q.call2), qqqPut2: r2(q && q.put2),
+    spyCall2: r2(s && s.call2), spyPut2: r2(s && s.put2),
+    qqqFlags: r2(q && q.flags), spyFlags: r2(s && s.flags),
   };
 }
 
@@ -200,7 +276,7 @@ export function valoresInputs(q, s) {
 // {v, f, t}, deja el estudio dañado en TradingView («runtime error» / no se puede leer el Pine).
 // Si el estudio ya está dañado (TradingView lo dejó sin inputs) y `reparar` es true, se quita del gráfico para que la granja lo reinstale.
 export function expresionAplicar(valores, { nombre = GEX_WALLS_NOMBRE, studyId = '', reparar = false } = {}) {
-  const job = JSON.stringify({ nombre, studyId: String(studyId || ''), valores, inputs: INPUTS, reparar: !!reparar });
+  const job = JSON.stringify({ nombre, studyId: String(studyId || ''), valores, inputs: INPUTS, base: INPUTS_BASE, reparar: !!reparar });
   return `(async function(){
     var J=${job};
     var api=window.TradingViewApi; if(!api||typeof api.activeChart!=='function') return {ok:false,motivo:'sin-tv'};
@@ -222,9 +298,10 @@ export function expresionAplicar(valores, { nombre = GEX_WALLS_NOMBRE, studyId =
     if(!st||typeof st.getInputValues!=='function'||typeof st.setInputValues!=='function') return {ok:false,motivo:'sin inputs'};
     var nombres={}; try{ var info=typeof st.getInputsInfo==='function'?st.getInputsInfo():[]; for(var k=0;k<info.length;k++){ var it=info[k]; if(it&&it.type!=='color'&&it.name&&!nombres[it.name]) nombres[it.name]=it.id; } }catch(e){}
     var ids={}; ids.mode=nombres['Mode']||'in_0';
-    for(var m=0;m<J.inputs.length;m++){ ids[J.inputs[m][1]]=nombres[J.inputs[m][0]]||('in_'+(m+1)); }
+    for(var m=0;m<J.inputs.length;m++){ var hallado=nombres[J.inputs[m][0]]; if(hallado) ids[J.inputs[m][1]]=hallado; else if(m<J.base) ids[J.inputs[m][1]]='in_'+(m+1); }
     var quiero={}; quiero[ids.mode]='Live ratio';
-    for(var m2=0;m2<J.inputs.length;m2++){ var clave=J.inputs[m2][1]; quiero[ids[clave]]=J.valores[clave]; }
+    for(var m2=0;m2<J.inputs.length;m2++){ var clave=J.inputs[m2][1]; if(ids[clave] && (m2<J.base || J.valores[clave]!==undefined)) quiero[ids[clave]]=J.valores[clave]; }
+    var esperados=Object.keys(quiero).length;
     function tiene(k){ return Object.prototype.hasOwnProperty.call(quiero,k); }
     var actual=st.getInputValues()||[];
     var vistos=0; for(var a=0;a<actual.length;a++){ if(tiene(actual[a].id)) vistos++; }
@@ -234,7 +311,7 @@ export function expresionAplicar(valores, { nombre = GEX_WALLS_NOMBRE, studyId =
       if(J.reparar && typeof c.removeEntity==='function'){ try{ c.removeEntity(id); return {ok:false, motivo:'estudio dañado: lo quité para reinstalarlo', danado:true, quitado:true, studyId:id}; }catch(e){} }
       return {ok:false, motivo:'estudio dañado', danado:true, studyId:id};
     }
-    if(vistos<J.inputs.length+1) return {ok:false,motivo:'inputs distintos ('+vistos+')'};
+    if(vistos<esperados) return {ok:false,motivo:'inputs distintos ('+vistos+')'};
     var cambios=[];
     for(var a2=0;a2<actual.length;a2++){ if(tiene(actual[a2].id) && !igual(actual[a2].value,quiero[actual[a2].id])) cambios.push({id:actual[a2].id, value:quiero[actual[a2].id]}); }
     var ya=[]; for(var y=0;y<actual.length;y++){ if(tiene(actual[y].id)) ya.push(actual[y].id+'='+actual[y].value); }
@@ -287,7 +364,7 @@ export function lineaWalls(r) {
   if (r.error && r.qqqMs == null) return `${cab} error: ${r.error}`;
   const q = r.qqq || {}; const s = r.spy || {};
   const t = `descarga QQQ ${r.qqqMs} ms · SPY ${r.spyMs} ms · cálculo ${r.calculoMs} ms (zero γ ${r.zgMs} ms) · aplicar ${r.aplicarMs == null ? '—' : r.aplicarMs + ' ms'} · total ${r.totalMs} ms`;
-  const niv = `QQQ ${n2(q.spot)} call ${n2(q.call)} put ${n2(q.put)} top ${n2(q.top)} zg ${n2(q.zeroGamma)} (${q.contratos || 0}) · SPY ${n2(s.spot)} call ${n2(s.call)} put ${n2(s.put)} top ${n2(s.top)} zg ${n2(s.zeroGamma)} (${s.contratos || 0})`;
+  const niv = `QQQ ${n2(q.spot)} call ${n2(q.call)} put ${n2(q.put)} top ${n2(q.top)} zg ${n2(q.zeroGamma)} (${q.contratos || 0}) · SPY ${n2(s.spot)} call ${n2(s.call)} put ${n2(s.put)} top ${n2(s.top)} zg ${n2(s.zeroGamma)} (${s.contratos || 0}) · call2/put2 QQQ ${n2(q.call2)}/${n2(q.put2)} SPY ${n2(s.call2)}/${n2(s.put2)} · ⚡ QQQ ${q.flags || 0} SPY ${s.flags || 0}`;
   return `${cab} ${t} · ${niv}${r.error ? ` · error: ${r.error}` : r.nota ? ` · ${r.nota}` : ''}`;
 }
 
@@ -296,8 +373,12 @@ function leerGuardado(dir) {
   try {
     const j = JSON.parse(fs.readFileSync(path.join(dir, GUARDADO), 'utf8'));
     if (!j || !j.valores || typeof j.valores !== 'object' || !j.turno) return null;
-    const ok = INPUTS.every(([, k]) => Number.isFinite(Number(j.valores[k])));
-    if (!ok) return null;
+    // The original 8 keys must be present. Wall 2 keys may be missing in an older save; fill them with 0.
+    const base = ['qqqCall', 'qqqPut', 'qqqTop', 'spyCall', 'spyPut', 'spyTop', 'qqqZG', 'spyZG'];
+    if (!base.every(k => Number.isFinite(Number(j.valores[k])))) return null;
+    for (const [, k] of INPUTS) {
+      if (!Number.isFinite(Number(j.valores[k]))) j.valores[k] = 0;
+    }
     return { turno: String(j.turno), at: String(j.at || ''), valores: j.valores, qqq: {}, spy: {}, qqqMs: 0, spyMs: 0, calculoMs: 0, zgMs: 0, t0: Date.now() };
   } catch { return null; }
 }

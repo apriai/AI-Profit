@@ -66,6 +66,21 @@ color cSPut  = input.color(#FF6D00,      "SPY Put Wall",  group = gS)
 color cQTop  = input.color(color.purple, "QQQ Top GEX",   group = gS)
 color cSTop  = input.color(color.yellow, "SPY Top GEX",   group = gS)
 
+// ───────── Secondary walls (Wall 2) + double-strength flags ─────────
+// Declared AFTER every original input on purpose: saved settings of the original inputs keep their order.
+float qqqCW2 = input.float(0.0, "QQQ Call Wall 2", step = 1.0,  group = gE)
+float qqqPW2 = input.float(0.0, "QQQ Put Wall 2",  step = 1.0,  group = gE)
+float spyCW2 = input.float(0.0, "SPY Call Wall 2", step = 1.0,  group = gE)
+float spyPW2 = input.float(0.0, "SPY Put Wall 2",  step = 1.0,  group = gE)
+bool  showW2 = input.bool(true, "Show secondary walls", group = gE, tooltip = "Call/Put Wall 2. 0 = hidden. Drawn thinner, dashed and fainter than wall 1.")
+float fxQqqCW2 = input.float(0.0, "NQ: QQQ Call Wall 2", step = 0.25, group = gF)
+float fxQqqPW2 = input.float(0.0, "NQ: QQQ Put Wall 2",  step = 0.25, group = gF)
+float fxSpyCW2 = input.float(0.0, "NQ: SPY Call Wall 2", step = 0.25, group = gF)
+float fxSpyPW2 = input.float(0.0, "NQ: SPY Put Wall 2",  step = 0.25, group = gF)
+bool  showBolt = input.bool(true, "Show ⚡ on double-strength levels", group = gE, tooltip = "⚡ = a second strong wall sits on exactly the same strike, so only one line is drawn. That level has double strength.")
+int   qqqFlg   = input.int(0, "QQQ Double flags", minval = 0, maxval = 31, group = gE, tooltip = "Filled by the farm. Bits: 1 Call Wall, 2 Put Wall, 4 Top GEX, 8 Call Wall 2, 16 Put Wall 2.")
+int   spyFlg   = input.int(0, "SPY Double flags", minval = 0, maxval = 31, group = gE, tooltip = "Filled by the farm. Bits: 1 Call Wall, 2 Put Wall, 4 Top GEX, 8 Call Wall 2, 16 Put Wall 2.")
+
 // ───────── Live ratio (regular session only, frozen when ETF is closed) ─────────
 float qqqPx = request.security(ticker.new("NASDAQ", "QQQ", session.regular), timeframe.period, close, gaps = barmerge.gaps_on)
 float spyPx = request.security(ticker.new("AMEX", "SPY", session.regular), timeframe.period, close, gaps = barmerge.gaps_on)
@@ -94,6 +109,25 @@ float ySPW  = useLive ? conv(spyPW,  sR) : fixed(fxSpyPW)
 float ySTop = useLive ? conv(spyTop, sR) : fixed(fxSpyTop)
 float yQZG  = useLive ? conv(qqqZG,  qR) : fixed(fxQqqZG)
 float ySZG  = useLive ? conv(spyZG,  sR) : fixed(fxSpyZG)
+float yQCW2 = useLive ? conv(qqqCW2, qR) : fixed(fxQqqCW2)
+float yQPW2 = useLive ? conv(qqqPW2, qR) : fixed(fxQqqPW2)
+float ySCW2 = useLive ? conv(spyCW2, sR) : fixed(fxSpyCW2)
+float ySPW2 = useLive ? conv(spyPW2, sR) : fixed(fxSpyPW2)
+
+// Hide Wall 2 if its input equals any already-drawn wall / Top for that ETF.
+// If call2 and put2 share a strike, draw once with a combined "Call/Put Wall 2" label.
+bool clashQCW2 = useLive ? (qqqCW2 == qqqCW or qqqCW2 == qqqPW or qqqCW2 == qqqTop) : (fxQqqCW2 == fxQqqCW or fxQqqCW2 == fxQqqPW or fxQqqCW2 == fxQqqTop)
+bool clashQPW2 = useLive ? (qqqPW2 == qqqCW or qqqPW2 == qqqPW or qqqPW2 == qqqTop) : (fxQqqPW2 == fxQqqCW or fxQqqPW2 == fxQqqPW or fxQqqPW2 == fxQqqTop)
+bool clashSCW2 = useLive ? (spyCW2 == spyCW or spyCW2 == spyPW or spyCW2 == spyTop) : (fxSpyCW2 == fxSpyCW or fxSpyCW2 == fxSpyPW or fxSpyCW2 == fxSpyTop)
+bool clashSPW2 = useLive ? (spyPW2 == spyCW or spyPW2 == spyPW or spyPW2 == spyTop) : (fxSpyPW2 == fxSpyCW or fxSpyPW2 == fxSpyPW or fxSpyPW2 == fxSpyTop)
+bool qW2same = useLive ? (qqqCW2 > 0 and qqqPW2 > 0 and qqqCW2 == qqqPW2) : (fxQqqCW2 > 0 and fxQqqPW2 > 0 and fxQqqCW2 == fxQqqPW2)
+bool sW2same = useLive ? (spyCW2 > 0 and spyPW2 > 0 and spyCW2 == spyPW2) : (fxSpyCW2 > 0 and fxSpyPW2 > 0 and fxSpyCW2 == fxSpyPW2)
+bool showQCW2 = showW2 and not clashQCW2
+bool showQPW2 = showW2 and not clashQPW2 and not qW2same
+bool showSCW2 = showW2 and not clashSCW2
+bool showSPW2 = showW2 and not clashSPW2 and not sW2same
+string nQCW2 = qW2same ? "NQ Call/Put Wall 2" : "NQ Call Wall 2"
+string nSCW2 = sW2same ? "SPY Call/Put Wall 2" : "SPY Call Wall 2"
 
 // ───────── Zone half-width (points) ─────────
 float atrVal = request.security(syminfo.tickerid, atrTf, ta.atr(atrLen))
@@ -161,6 +195,42 @@ drawLabel(label lb, float y, string name, float strike, color c, int off, bool s
         label.set_text(res, txt)
     res
 
+// Secondary walls: thinner band, fainter fill. Existing drawZone is left unchanged.
+drawZoneSec(box bx, float y, float hw, color c, bool show) =>
+    float hw2 = hw * 0.5
+    int   tr2 = math.min(99, fillTr + 8)
+    box res = bx
+    if not show or na(y)
+        box.delete(res)
+        res := na
+    else if na(res)
+        res := box.new(bar_index - 1, y + hw2, bar_index, y - hw2, border_color = showBdr ? color.new(c, 70) : color.new(c, 100),
+             border_width = 1, extend = extend.both, bgcolor = color.new(c, tr2))
+    else
+        box.set_lefttop(res, bar_index - 1, y + hw2)
+        box.set_rightbottom(res, bar_index, y - hw2)
+    res
+
+// ⚡ helpers. hasBit decodes the farm's flag bitmask; addBolt appends " ⚡" right after the level name, in place.
+hasBit(int f, int b) =>
+    math.floor(f / b) % 2 == 1
+
+addBolt(label lb, string nm, bool on) =>
+    if on and not na(lb)
+        label.set_text(lb, str.replace(label.get_text(lb), nm, nm + " ⚡", 0))
+    true
+
+bool bQCW  = showBolt and hasBit(qqqFlg, 1)
+bool bQPW  = showBolt and hasBit(qqqFlg, 2)
+bool bQTop = showBolt and hasBit(qqqFlg, 4)
+bool bQCW2 = showBolt and (hasBit(qqqFlg, 8) or qW2same)
+bool bQPW2 = showBolt and hasBit(qqqFlg, 16)
+bool bSCW  = showBolt and hasBit(spyFlg, 1)
+bool bSPW  = showBolt and hasBit(spyFlg, 2)
+bool bSTop = showBolt and hasBit(spyFlg, 4)
+bool bSCW2 = showBolt and (hasBit(spyFlg, 8) or sW2same)
+bool bSPW2 = showBolt and hasBit(spyFlg, 16)
+
 var box   bxQCW  = na
 var box   bxQPW  = na
 var box   bxQTop = na
@@ -183,6 +253,18 @@ var label lbSPW  = na
 var label lbSTop = na
 var label lbQZG  = na
 var label lbSZG  = na
+var box   bxQCW2 = na
+var box   bxQPW2 = na
+var box   bxSCW2 = na
+var box   bxSPW2 = na
+var line  lnQCW2 = na
+var line  lnQPW2 = na
+var line  lnSCW2 = na
+var line  lnSPW2 = na
+var label lbQCW2 = na
+var label lbQPW2 = na
+var label lbSCW2 = na
+var label lbSPW2 = na
 
 if barstate.islast
     bxQCW  := drawZone(bxQCW,  yQCW,  hwQ, cQCall, true)
@@ -209,3 +291,27 @@ if barstate.islast
     lbSTop := drawLabel(lbSTop, ySTop, "SPY Top GEX", spyTop, cSTop,  topOff, showSTop)
     lbQZG  := drawLabel(lbQZG,  yQZG,  "NQ Zero γ",  qqqZG,  cQZG,   topOff, showQZG)
     lbSZG  := drawLabel(lbSZG,  ySZG,  "SPY Zero γ",  spyZG,  cSZG,   topOff, showSZG)
+
+    bxQCW2 := drawZoneSec(bxQCW2, yQCW2, hwQ, cQCall, showQCW2)
+    bxQPW2 := drawZoneSec(bxQPW2, yQPW2, hwQ, cQPut,  showQPW2)
+    bxSCW2 := drawZoneSec(bxSCW2, ySCW2, hwS, cSCall, showSCW2)
+    bxSPW2 := drawZoneSec(bxSPW2, ySPW2, hwS, cSPut,  showSPW2)
+    lnQCW2 := drawLine(lnQCW2, yQCW2, cQCall, math.min(90, midTr + 15), line.style_dashed, showQCW2)
+    lnQPW2 := drawLine(lnQPW2, yQPW2, cQPut,  math.min(90, midTr + 15), line.style_dashed, showQPW2)
+    lnSCW2 := drawLine(lnSCW2, ySCW2, cSCall, math.min(90, midTr + 15), line.style_dashed, showSCW2)
+    lnSPW2 := drawLine(lnSPW2, ySPW2, cSPut,  math.min(90, midTr + 15), line.style_dashed, showSPW2)
+    lbQCW2 := drawLabel(lbQCW2, yQCW2, nQCW2,             qqqCW2, cQCall, lblOff, showQCW2)
+    lbQPW2 := drawLabel(lbQPW2, yQPW2, "NQ Put Wall 2",   qqqPW2, cQPut,  lblOff, showQPW2)
+    lbSCW2 := drawLabel(lbSCW2, ySCW2, nSCW2,             spyCW2, cSCall, lblOff, showSCW2)
+    lbSPW2 := drawLabel(lbSPW2, ySPW2, "SPY Put Wall 2",  spyPW2, cSPut,  lblOff, showSPW2)
+
+    addBolt(lbQCW,  nQCW,           bQCW)
+    addBolt(lbQPW,  nQPW,           bQPW)
+    addBolt(lbQTop, "NQ Top GEX",   bQTop)
+    addBolt(lbSCW,  nSCW,           bSCW)
+    addBolt(lbSPW,  nSPW,           bSPW)
+    addBolt(lbSTop, "SPY Top GEX",  bSTop)
+    addBolt(lbQCW2, nQCW2,          bQCW2)
+    addBolt(lbQPW2, "NQ Put Wall 2",  bQPW2)
+    addBolt(lbSCW2, nSCW2,          bSCW2)
+    addBolt(lbSPW2, "SPY Put Wall 2", bSPW2)
