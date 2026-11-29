@@ -71,6 +71,30 @@ export function plist({ version }) {
 
 export const PAQUETE = 'Profito-componente.pkg';
 
+// Sin esto, el instalador de Mac «encuentra» el Profito.app de la carpeta de
+// construcción y lo actualiza ahí, en vez de copiarlo a /Applications.
+export function plistComponentes() {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+  <dict>
+    <key>BundleHasStrictIdentifier</key>
+    <true/>
+    <key>BundleIsRelocatable</key>
+    <false/>
+    <key>BundleIsVersionChecked</key>
+    <false/>
+    <key>BundleOverwriteAction</key>
+    <string>upgrade</string>
+    <key>RootRelativeBundlePath</key>
+    <string>Profito.app</string>
+  </dict>
+</array>
+</plist>
+`;
+}
+
 export function xmlDistribucion({ version }) {
   const v = String(version || '').trim();
   return `<?xml version="1.0" encoding="utf-8"?>

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   BUNDLE_ID, NODE_SHA, NODE_VERSION,
-  miembroNodo, nodoDeArq, nombreNodo, plist, rutaNodo, urlNodo, xmlDistribucion,
+  miembroNodo, nodoDeArq, nombreNodo, plist, plistComponentes, rutaNodo, urlNodo, xmlDistribucion,
 } from './app.mjs';
 
 assert.equal(nodoDeArq('arm64'), 'arm64');
@@ -47,6 +47,9 @@ assert.match(xml, /hostArchitectures="arm64,x86_64"/);
 assert.match(xml, /version="0\.12\.0"/);
 assert.match(xml, new RegExp(`id="${BUNDLE_ID}"`));
 assert.doesNotMatch(xml, /NO VEO EL STOP/);
+const componentes = plistComponentes();
+assert.match(componentes, /<key>BundleIsRelocatable<\/key>\s*<false\/>/);
+assert.match(componentes, /<string>Profito\.app<\/string>/);
 const bienvenida = fs.readFileSync(new URL('./recursos/bienvenida.html', import.meta.url), 'utf8');
 const listo = fs.readFileSync(new URL('./recursos/listo.html', import.meta.url), 'utf8');
 assert.match(bienvenida, /Continuar/);
@@ -99,6 +102,8 @@ assert.match(construir, /Profito-Mac\.pkg/);
 assert.match(construir, /pkgbuild/);
 assert.match(construir, /productbuild/);
 assert.match(construir, /--install-location', '\/Applications'/);
+assert.match(construir, /--component-plist/);
+assert.match(construir, /plistComponentes/);
 assert.doesNotMatch(construir, /hdiutil/);
 assert.doesNotMatch(construir, /Profito-Mac\.dmg/);
 assert.match(construir, /abrir-granja-icon\.icns/);

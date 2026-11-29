@@ -7,7 +7,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { preparar } from '../preparar.mjs';
-import { BUNDLE_ID, NODE_SHA, NODE_VERSION, PAQUETE, miembroNodo, plist, urlNodo, xmlDistribucion } from './app.mjs';
+import { BUNDLE_ID, NODE_SHA, NODE_VERSION, PAQUETE, miembroNodo, plist, plistComponentes, urlNodo, xmlDistribucion } from './app.mjs';
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(aqui, '..', '..');
@@ -105,6 +105,8 @@ function crearPkg({ stage, payload, version, pkg }) {
   fs.chmodSync(post, 0o755);
   fs.cpSync(path.join(aqui, 'recursos'), recursos, { recursive: true });
   const componente = path.join(stage, PAQUETE);
+  const componentes = path.join(stage, 'componentes.plist');
+  fs.writeFileSync(componentes, plistComponentes(), 'utf8');
   fs.rmSync(componente, { force: true });
   fs.rmSync(pkg, { force: true });
   execFileSync('pkgbuild', [
@@ -112,6 +114,7 @@ function crearPkg({ stage, payload, version, pkg }) {
     '--identifier', BUNDLE_ID,
     '--version', version,
     '--install-location', '/Applications',
+    '--component-plist', componentes,
     '--scripts', scripts,
     '--min-os-version', '11.0',
     componente,
