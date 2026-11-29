@@ -1,0 +1,57 @@
+#!/bin/bash
+# Se ejecuta como root al terminar de copiar Profito.app.
+# No abre la app y no envía órdenes.
+# El acceso del Escritorio, si falla, no tumba la instalación.
+
+vol="${3:-/}"
+case "$vol" in
+  ""|"/") app="/Applications/Profito.app" ;;
+  *) app="${vol%/}/Applications/Profito.app" ;;
+esac
+
+if [[ ! -d "$app" ]]; then
+  echo "No está $app"
+  exit 1
+fi
+
+chown -R root:wheel "$app"
+chmod -R a+rX "$app"
+chmod 755 "$app/Contents/MacOS/Profito"
+chmod 755 "$app/Contents/Resources/node-arm64/bin/node" 2>/dev/null || true
+chmod 755 "$app/Contents/Resources/node-x64/bin/node" 2>/dev/null || true
+xattr -dr com.apple.quarantine "$app" 2>/dev/null || true
+
+if [[ -n "$vol" && "$vol" != "/" ]]; then
+  echo "Instalación en otro disco: Profito queda en Aplicaciones de ese disco."
+  exit 0
+fi
+
+usuario="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
+if [[ -z "$usuario" || "$usuario" == "root" || "$usuario" == "loginwindow" ]]; then
+  echo "No hay una persona en el Escritorio. Profito queda en Aplicaciones."
+  exit 0
+fi
+
+home="$(dscl . -read "/Users/${usuario}" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+if [[ -z "$home" || ! -d "$home" ]]; then
+  echo "No encontré la carpeta de ${usuario}. Profito queda en Aplicaciones."
+  exit 0
+fi
+
+escritorio="$home/Desktop"
+mkdir -p "$escritorio" || { echo "No pude crear el Escritorio. Profito queda en Aplicaciones."; exit 0; }
+chown "$usuario" "$escritorio" 2>/dev/null || true
+
+acceso="$escritorio/Profito.app"
+if [[ -e "$acceso" && ! -L "$acceso" ]]; then
+  echo "Ya hay un Profito en el Escritorio que no es un acceso. No lo reemplazo."
+  exit 0
+fi
+rm -f "$acceso"
+if ln -s /Applications/Profito.app "$acceso"; then
+  chown -h "$usuario" "$acceso" 2>/dev/null || true
+  echo "Acceso en el Escritorio: $acceso"
+else
+  echo "No pude crear el acceso del Escritorio. Profito queda en Aplicaciones."
+fi
+exit 0

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   BUNDLE_ID, NODE_SHA, NODE_VERSION,
-  miembroNodo, nodoDeArq, nombreNodo, plist, rutaNodo, textoLeeme, urlNodo,
+  miembroNodo, nodoDeArq, nombreNodo, plist, rutaNodo, urlNodo, xmlDistribucion,
 } from './app.mjs';
 
 assert.equal(nodoDeArq('arm64'), 'arm64');
@@ -39,11 +39,32 @@ assert.match(texto, /<key>CFBundleIconFile<\/key>\s*<string>AppIcon<\/string>/);
 assert.match(texto, /<key>CFBundleName<\/key>\s*<string>Profito<\/string>/);
 assert.doesNotMatch(texto, /NO VEO EL STOP/);
 
-const leeme = textoLeeme();
-assert.match(leeme, /Arrastra Profito a la carpeta Aplicaciones/);
-assert.match(leeme, /Application Support/);
-assert.match(leeme, /Intel/);
-assert.match(leeme, /No se envían órdenes/);
+const xml = xmlDistribucion({ version: '0.12.0' });
+assert.match(xml, /bienvenida\.html/);
+assert.match(xml, /listo\.html/);
+assert.match(xml, /onConclusion="none"/);
+assert.match(xml, /hostArchitectures="arm64,x86_64"/);
+assert.match(xml, /version="0\.12\.0"/);
+assert.match(xml, new RegExp(`id="${BUNDLE_ID}"`));
+assert.doesNotMatch(xml, /NO VEO EL STOP/);
+const bienvenida = fs.readFileSync(new URL('./recursos/bienvenida.html', import.meta.url), 'utf8');
+const listo = fs.readFileSync(new URL('./recursos/listo.html', import.meta.url), 'utf8');
+assert.match(bienvenida, /Continuar/);
+assert.match(bienvenida, /Instalar/);
+assert.match(bienvenida, /Escritorio/);
+assert.match(bienvenida, /No hay que arrastrar nada/);
+assert.match(listo, /Listo\. Abre/);
+assert.match(listo, /Escritorio/);
+assert.match(listo, /Aplicaciones/);
+assert.match(listo, /No se envían órdenes/);
+const post = fs.readFileSync(new URL('./postinstall', import.meta.url), 'utf8');
+assert.match(post, /^#!\/bin\/bash\n/);
+assert.match(post, /com\.apple\.quarantine/);
+assert.match(post, /\/Applications\/Profito\.app/);
+assert.match(post, /ln -s \/Applications\/Profito\.app/);
+assert.match(post, /Desktop/);
+assert.doesNotMatch(post, /(^|\s)open(\s|$)/);
+assert.doesNotMatch(post, /NO VEO EL STOP/);
 
 const lanzador = fs.readFileSync(new URL('./lanzador.sh', import.meta.url), 'utf8');
 assert.match(lanzador, /^#!\/bin\/bash\n/);
@@ -62,13 +83,15 @@ assert.doesNotMatch(lanzador, /powershell|taskkill|LOCALAPPDATA|cmd\.exe/i);
 assert.doesNotMatch(lanzador, /NO VEO EL STOP/);
 execFileSync('bash', ['-n', fileURLToPath(new URL('./lanzador.sh', import.meta.url))], { stdio: 'pipe' });
 execFileSync('bash', ['-n', fileURLToPath(new URL('./probar.sh', import.meta.url))], { stdio: 'pipe' });
+execFileSync('bash', ['-n', fileURLToPath(new URL('./postinstall', import.meta.url))], { stdio: 'pipe' });
 
 const construir = fs.readFileSync(new URL('./construir.mjs', import.meta.url), 'utf8');
-assert.match(construir, /Profito-Mac\.dmg/);
-assert.match(construir, /hdiutil/);
-assert.match(construir, /ditto/);
-assert.match(construir, /symlinkSync\('\/Applications'/);
-assert.doesNotMatch(construir, /-srcfolder/);
+assert.match(construir, /Profito-Mac\.pkg/);
+assert.match(construir, /pkgbuild/);
+assert.match(construir, /productbuild/);
+assert.match(construir, /--install-location', '\/Applications'/);
+assert.doesNotMatch(construir, /hdiutil/);
+assert.doesNotMatch(construir, /Profito-Mac\.dmg/);
 assert.match(construir, /abrir-granja-icon\.icns/);
 assert.doesNotMatch(construir, /accounts\.json/);
 

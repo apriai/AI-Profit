@@ -1,14 +1,13 @@
-// Arma Profito.app y, en macOS, el disco Profito-Mac.dmg.
+// Arma Profito.app y, en macOS, el instalador Profito-Mac.pkg.
 // Node va en dos copias: arm64 (Apple Silicon) y x64 (Intel).
 // No incluye cuentas ni saldos. No envía órdenes.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { preparar } from '../preparar.mjs';
-import { BUNDLE_ID, NODE_SHA, NODE_VERSION, miembroNodo, plist, textoLeeme, urlNodo } from './app.mjs';
+import { BUNDLE_ID, NODE_SHA, NODE_VERSION, PAQUETE, miembroNodo, plist, urlNodo, xmlDistribucion } from './app.mjs';
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(aqui, '..', '..');
@@ -49,15 +48,15 @@ function extraerNodo(tarball, arq, dest) {
 
 export function construir({
   rootDir = root,
-  sinDmg = process.argv.includes('--sin-dmg') || process.platform !== 'darwin',
+  sinPkg = process.argv.includes('--sin-pkg') || process.platform !== 'darwin',
 } = {}) {
   const version = fs.readFileSync(path.join(rootDir, 'VERSION'), 'utf8').trim();
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`VERSION no es x.y.z: ${version}`);
   const stage = path.join(rootDir, 'instalador', 'stage', 'mac');
-  const dmgDir = path.join(stage, 'dmg');
-  const app = path.join(dmgDir, 'Profito.app');
+  const payload = path.join(stage, 'payload');
+  const app = path.join(payload, 'Profito.app');
   const cache = path.join(stage, 'cache');
-  fs.rmSync(dmgDir, { recursive: true, force: true });
+  fs.rmSync(payload, { recursive: true, force: true });
   fs.mkdirSync(path.join(app, 'Contents', 'MacOS'), { recursive: true });
   const resources = path.join(app, 'Contents', 'Resources');
   fs.mkdirSync(resources, { recursive: true });
@@ -80,55 +79,52 @@ export function construir({
     extraerNodo(tar, arq, path.join(resources, dir));
   }
 
-  fs.writeFileSync(path.join(dmgDir, 'LEEME.txt'), textoLeeme(), 'utf8');
-
   const dist = path.join(rootDir, 'dist');
   fs.mkdirSync(dist, { recursive: true });
-  const dmg = path.join(dist, 'Profito-Mac.dmg');
-  if (sinDmg) {
-    // El enlace se crea dentro del disco ya montado. Aquí solo se deja
-    // para que una carpeta de prueba se vea igual, sin copiar /Applications.
-    const enlace = path.join(dmgDir, 'Applications');
-    if (!fs.existsSync(enlace)) fs.symlinkSync('/Applications', enlace);
+  const pkg = path.join(dist, 'Profito-Mac.pkg');
+  if (sinPkg) {
     console.log(`APP ${app}`);
     console.log(`BUNDLE ${BUNDLE_ID} ${version}`);
-    console.log('Sin disco: este sistema no es macOS o se pidió --sin-dmg.');
-    return { app, dmg: null, version };
+    console.log('Sin instalador: este sistema no es macOS o se pidió --sin-pkg.');
+    return { app, pkg: null, version };
   }
   fs.rmSync(cache, { recursive: true, force: true });
-  crearDisco(app, path.join(dmgDir, 'LEEME.txt'), dmg);
-  console.log(`LISTO ${dmg}`);
-  return { app, dmg, version };
+  crearPkg({ stage, payload, version, pkg });
+  console.log(`LISTO ${pkg}`);
+  return { app, pkg, version };
 }
 
-// Crear el disco desde una carpeta seguiría el enlace a /Applications y llenaría el runner.
-// Se arma una imagen del tamaño de la app, se copia con ditto y el enlace se crea ya montado.
-function crearDisco(app, leeme, dmg) {
-  const mb = Number(execFileSync('du', ['-sm', app], { encoding: 'utf8' }).trim().split(/\s+/)[0]) + 128;
-  const tmp = dmg + '.tmp.dmg';
-  fs.rmSync(tmp, { force: true });
-  fs.rmSync(dmg, { force: true });
-  execFileSync('hdiutil', ['create', '-size', `${mb}m`, '-fs', 'HFS+', '-volname', 'Profito', tmp], { stdio: 'inherit' });
-  const punto = fs.mkdtempSync(path.join(os.tmpdir(), 'profito-mnt-'));
-  let montado = false;
-  try {
-    execFileSync('hdiutil', ['attach', tmp, '-mountpoint', punto, '-nobrowse'], { stdio: 'inherit' });
-    montado = true;
-    execFileSync('ditto', [app, path.join(punto, 'Profito.app')], { stdio: 'inherit' });
-    fs.copyFileSync(leeme, path.join(punto, 'LEEME.txt'));
-    fs.symlinkSync('/Applications', path.join(punto, 'Applications'));
-    execFileSync('hdiutil', ['detach', punto], { stdio: 'inherit' });
-    montado = false;
-    const sinExt = dmg.replace(/\.dmg$/, '');
-    execFileSync('hdiutil', ['convert', tmp, '-format', 'UDZO', '-imagekey', 'zlib-level=9', '-o', sinExt], { stdio: 'inherit' });
-  } finally {
-    if (montado) {
-      try { execFileSync('hdiutil', ['detach', punto, '-force'], { stdio: 'inherit' }); } catch { /* ya se desmontó */ }
-    }
-    fs.rmSync(tmp, { force: true });
-  }
-  if (!fs.existsSync(dmg) && fs.existsSync(dmg + '.dmg')) fs.renameSync(dmg + '.dmg', dmg);
-  if (!fs.existsSync(dmg)) throw new Error(`No se escribió ${dmg}`);
+function crearPkg({ stage, payload, version, pkg }) {
+  const scripts = path.join(stage, 'scripts');
+  const recursos = path.join(stage, 'recursos');
+  fs.rmSync(scripts, { recursive: true, force: true });
+  fs.rmSync(recursos, { recursive: true, force: true });
+  fs.mkdirSync(scripts, { recursive: true });
+  const post = path.join(scripts, 'postinstall');
+  fs.copyFileSync(path.join(aqui, 'postinstall'), post);
+  fs.chmodSync(post, 0o755);
+  fs.cpSync(path.join(aqui, 'recursos'), recursos, { recursive: true });
+  const componente = path.join(stage, PAQUETE);
+  fs.rmSync(componente, { force: true });
+  fs.rmSync(pkg, { force: true });
+  execFileSync('pkgbuild', [
+    '--root', payload,
+    '--identifier', BUNDLE_ID,
+    '--version', version,
+    '--install-location', '/Applications',
+    '--scripts', scripts,
+    '--min-os-version', '11.0',
+    componente,
+  ], { stdio: 'inherit' });
+  const distribucion = path.join(stage, 'distribution.xml');
+  fs.writeFileSync(distribucion, xmlDistribucion({ version }), 'utf8');
+  execFileSync('productbuild', [
+    '--distribution', distribucion,
+    '--resources', recursos,
+    '--package-path', stage,
+    pkg,
+  ], { stdio: 'inherit' });
+  if (!fs.existsSync(pkg)) throw new Error(`No se escribió ${pkg}`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

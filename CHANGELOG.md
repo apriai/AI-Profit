@@ -12,12 +12,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [0.12.0] — 2026-11-29
 ### Agregado
-- **Profito para Mac** (`Profito-Mac.dmg`). Se arrastra `Profito.app` a Aplicaciones y, con doble clic, se abre TradingView (puerto 9222, solo si aún no escuchaba), el servidor de la granja y la página en Chrome. Si Chrome no está, se abre el navegador de siempre. Si TradingView Desktop no está instalado, un aviso ofrece bajarlo. No queda una ventana de Terminal. No se envían órdenes al abrir ni al cerrar.
-- El disco trae Node para Mac con chip Apple (arm64) y para Mac Intel (x64). No hace falta Homebrew, Terminal ni Rosetta.
+- **Profito para Mac** (`Profito-Mac.pkg`). Doble clic, Continuar e Instalar: deja `Profito.app` en Aplicaciones y un acceso **Profito** en el Escritorio. Al abrirlo se encienden TradingView (puerto 9222, solo si aún no escuchaba), el servidor de la granja y la página en Chrome. Si Chrome no está, se abre el navegador de siempre. Si TradingView Desktop no está instalado, un aviso ofrece bajarlo. No queda una ventana de Terminal. El instalador no abre la app solo. No se envían órdenes al instalar, al abrir ni al cerrar.
+- El instalador trae Node para Mac con chip Apple (arm64) y para Mac Intel (x64). No hace falta Homebrew, Terminal ni Rosetta.
 - Los datos de la app (cuentas, historial, `gex-niveles.json`, estrategias propias y el registro) se guardan en `~/Library/Application Support/Profito`. Actualizar o reemplazar la app no los borra.
-- GitHub Actions puede construir el disco en la rama del pull request (artefacto `Profito-Mac`) y, al publicar una versión, lo adjunta a la release junto a `Profito-Setup.exe`.
+- GitHub Actions puede construir el instalador en la rama del pull request (artefacto `Profito-Mac`) y, al publicar una versión, lo adjunta a la release junto a `Profito-Setup.exe`.
 ### Notas
-- La primera vez, macOS puede pedir confirmación (clic derecho → Abrir) porque el disco no está notarizado. No cambia las órdenes ni la barra de la mascota.
+- La primera vez, macOS puede pedir confirmación (clic derecho → Abrir) porque el instalador no está notarizado. Al instalar se quita la cuarentena de la app. No cambia las órdenes ni la barra de la mascota.
 
 ## [0.11.0] — 2026-11-28
 ### Agregado

@@ -69,26 +69,24 @@ export function plist({ version }) {
 `;
 }
 
-export function textoLeeme() {
-  return `Profito para Mac
+export const PAQUETE = 'Profito-componente.pkg';
 
-1. Arrastra Profito a la carpeta Aplicaciones.
-2. La primera vez, si macOS dice que no puede comprobar la app:
-   clic derecho sobre Profito, elige Abrir y confirma Abrir.
-   (El disco no está firmado con una cuenta de Apple de pago.)
-3. Doble clic. Se abre TradingView, el servidor y la granja en Chrome.
-   Si no tienes Chrome, se abre el navegador que tengas.
-4. Si falta TradingView Desktop, Profito te ofrece descargarlo.
-
-Mientras la granja está encendida, Profito sigue en el Dock.
-Si lo cierras, se apaga solo el servidor de esta Mac.
-TradingView sigue abierto. No se envían órdenes al abrir ni al cerrar.
-
-Tus cuentas, el historial y los registros quedan en
-Biblioteca → Application Support → Profito
-(dentro de tu usuario). Actualizar la app no los borra.
-
-Sirve en Mac con chip Apple (M1, M2, M3…) y en Mac Intel.
-No hace falta Terminal, Homebrew ni Rosetta.
+export function xmlDistribucion({ version }) {
+  const v = String(version || '').trim();
+  return `<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>Profito</title>
+  <welcome file="bienvenida.html" mime-type="text/html"/>
+  <conclusion file="listo.html" mime-type="text/html"/>
+  <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+  <domains enable_localSystem="true" enable_currentUserHome="false" enable_anywhere="false"/>
+  <choices-outline>
+    <line choice="profito"/>
+  </choices-outline>
+  <choice id="profito" title="Profito" description="La granja de cuentas. Se instala en Aplicaciones y deja un acceso en el Escritorio.">
+    <pkg-ref id="${BUNDLE_ID}"/>
+  </choice>
+  <pkg-ref id="${BUNDLE_ID}" version="${v}" auth="root" onConclusion="none">${PAQUETE}</pkg-ref>
+</installer-gui-script>
 `;
 }

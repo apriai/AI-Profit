@@ -1,8 +1,8 @@
-# Construye Profito-Mac.dmg (Intel y Apple Silicon).
-# - workflow_dispatch: en cualquier rama, sube el disco como artefacto.
+# Construye Profito-Mac.pkg (Intel y Apple Silicon).
+# - workflow_dispatch: en cualquier rama, sube el instalador como artefacto.
 #   Así se puede bajar una prueba antes de mezclar a main. No crea release.
 # - pull_request: igual, artefacto en el chequeo del PR. No crea release.
-# - push a main que cambie VERSION, o etiqueta vX.Y.Z: adjunta el disco
+# - push a main que cambie VERSION, o etiqueta vX.Y.Z: adjunta el pkg
 #   a la release que ya creó el instalador de Windows. No crea la release.
 name: Instalador macOS
 
@@ -31,7 +31,7 @@ permissions:
   contents: read
 
 jobs:
-  dmg:
+  pkg:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,20 +43,20 @@ jobs:
       - name: Espacio en disco
         run: df -h /
 
-      - name: Construir Profito-Mac.dmg
+      - name: Construir Profito-Mac.pkg
         run: node instalador/mac/construir.mjs
 
-      - name: Probar la app y el disco
+      - name: Probar el instalador
         run: bash instalador/mac/probar.sh
 
       - uses: actions/upload-artifact@v4
         with:
           name: Profito-Mac
-          path: dist/Profito-Mac.dmg
+          path: dist/Profito-Mac.pkg
           if-no-files-found: error
 
   adjuntar:
-    needs: dmg
+    needs: pkg
     if: github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions:
@@ -84,18 +84,18 @@ jobs:
             echo "Etiqueta inesperada: $tag" >&2
             exit 1
           fi
-          test -f dist/Profito-Mac.dmg
+          test -f dist/Profito-Mac.pkg
           i=1
           while [[ "$i" -le 12 ]]; do
             if gh release view "$tag" >/dev/null 2>&1; then
-              gh release upload "$tag" dist/Profito-Mac.dmg --clobber
-              gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx 'Profito-Mac.dmg'
-              echo "ADJUNTADO https://github.com/apriai/AI-Profit/releases/download/$tag/Profito-Mac.dmg"
+              gh release upload "$tag" dist/Profito-Mac.pkg --clobber
+              gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx 'Profito-Mac.pkg'
+              echo "ADJUNTADO https://github.com/apriai/AI-Profit/releases/download/$tag/Profito-Mac.pkg"
               exit 0
             fi
             echo "La release $tag todavía no existe (la crea el instalador de Windows). Intento $i."
             i=$((i + 1))
             sleep 30
           done
-          echo "No adjunté el DMG: no apareció la release $tag. El artefacto del job sí quedó." >&2
+          echo "No adjunté el pkg: no apareció la release $tag. El artefacto del job sí quedó." >&2
           exit 1
