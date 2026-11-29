@@ -33,6 +33,7 @@ grep -q 'identifier="com.apriai.profito"' "$info" || fallo "el identificador del
 base="$(dirname "$info")"
 [[ -d "$base/Payload/Profito.app" ]] || fallo "el paquete no trae Profito.app"
 [[ -f "$base/Scripts/postinstall" ]] || fallo "falta postinstall"
+ls -l "$base/Scripts/postinstall"
 grep -q 'com.apple.quarantine' "$base/Scripts/postinstall" || fallo "postinstall no quita la cuarentena"
 grep -q 'ln -s /Applications/Profito.app' "$base/Scripts/postinstall" || fallo "postinstall no deja el acceso del Escritorio"
 bash -n "$base/Scripts/postinstall" || fallo "postinstall no es un script válido"
@@ -46,7 +47,11 @@ file "$base/Payload/Profito.app/Contents/Resources/node-arm64/bin/node" | grep -
 file "$base/Payload/Profito.app/Contents/Resources/node-x64/bin/node" | grep -q 'x86_64' || fallo "node-x64 no es x86_64"
 
 sudo -n true || fallo "hace falta sudo sin contraseña para instalar el pkg"
-sudo -n installer -pkg "$pkg" -target / || fallo "installer no pudo instalar Profito-Mac.pkg"
+if ! sudo -n installer -pkg "$pkg" -target / ; then
+  echo "----- /var/log/install.log -----" >&2
+  sudo -n tail -n 120 /var/log/install.log >&2 || true
+  fallo "installer no pudo instalar Profito-Mac.pkg"
+fi
 
 app="/Applications/Profito.app"
 [[ -d "$app" ]] || fallo "no quedó $app"

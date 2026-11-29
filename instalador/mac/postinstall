@@ -1,32 +1,46 @@
 #!/bin/bash
 # Se ejecuta como root al terminar de copiar Profito.app.
 # No abre la app y no envía órdenes.
-# El acceso del Escritorio, si falla, no tumba la instalación.
+# Un fallo del acceso del Escritorio no tumba la instalación.
+set +e
+echo "postinstall args 1=[$1] 2=[$2] 3=[$3] 4=[$4]"
 
-vol="${3:-/}"
-case "$vol" in
-  ""|"/") app="/Applications/Profito.app" ;;
-  *) app="${vol%/}/Applications/Profito.app" ;;
-esac
+app=""
+for candidato in \
+  "/Applications/Profito.app" \
+  "${2%/}/Profito.app" \
+  "${3%/}/Applications/Profito.app" \
+  "${4%/}/Applications/Profito.app"
+do
+  if [[ -n "$candidato" && -d "$candidato" ]]; then
+    app="$candidato"
+    break
+  fi
+done
 
-if [[ ! -d "$app" ]]; then
-  echo "No está $app"
+if [[ -z "$app" ]]; then
+  echo "No encontré Profito.app. Contenido de /Applications:"
+  ls -la /Applications 2>/dev/null | head -n 40
   exit 1
 fi
+echo "App: $app"
 
-chown -R root:wheel "$app"
-chmod -R a+rX "$app"
-chmod 755 "$app/Contents/MacOS/Profito"
-chmod 755 "$app/Contents/Resources/node-arm64/bin/node" 2>/dev/null || true
-chmod 755 "$app/Contents/Resources/node-x64/bin/node" 2>/dev/null || true
-xattr -dr com.apple.quarantine "$app" 2>/dev/null || true
+chown -R root:wheel "$app" || echo "aviso: chown no pudo con toda la app"
+chmod -R a+rX "$app" || echo "aviso: chmod no pudo con toda la app"
+chmod 755 "$app/Contents/MacOS/Profito" || echo "aviso: el lanzador no quedó ejecutable"
+chmod 755 "$app/Contents/Resources/node-arm64/bin/node" || true
+chmod 755 "$app/Contents/Resources/node-x64/bin/node" || true
+xattr -dr com.apple.quarantine "$app" || true
 
-if [[ -n "$vol" && "$vol" != "/" ]]; then
-  echo "Instalación en otro disco: Profito queda en Aplicaciones de ese disco."
-  exit 0
-fi
+case "${3:-/}" in
+  ""|"/"|"/.") ;;
+  *)
+    echo "Instalación en otro disco ($3). Profito queda en Aplicaciones de ese disco."
+    exit 0
+    ;;
+esac
 
-usuario="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
+usuario="$(stat -f '%Su' /dev/console 2>/dev/null)"
 if [[ -z "$usuario" || "$usuario" == "root" || "$usuario" == "loginwindow" ]]; then
   echo "No hay una persona en el Escritorio. Profito queda en Aplicaciones."
   exit 0
@@ -40,7 +54,7 @@ fi
 
 escritorio="$home/Desktop"
 mkdir -p "$escritorio" || { echo "No pude crear el Escritorio. Profito queda en Aplicaciones."; exit 0; }
-chown "$usuario" "$escritorio" 2>/dev/null || true
+chown "$usuario" "$escritorio" || true
 
 acceso="$escritorio/Profito.app"
 if [[ -e "$acceso" && ! -L "$acceso" ]]; then
@@ -49,7 +63,7 @@ if [[ -e "$acceso" && ! -L "$acceso" ]]; then
 fi
 rm -f "$acceso"
 if ln -s /Applications/Profito.app "$acceso"; then
-  chown -h "$usuario" "$acceso" 2>/dev/null || true
+  chown -h "$usuario" "$acceso" || true
   echo "Acceso en el Escritorio: $acceso"
 else
   echo "No pude crear el acceso del Escritorio. Profito queda en Aplicaciones."
