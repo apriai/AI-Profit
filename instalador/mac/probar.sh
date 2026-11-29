@@ -89,6 +89,10 @@ echo "$seco"
 echo "$seco" | grep -q "^ARCH=$nativo$" || fallo "el dry-run no vio la arquitectura $nativo"
 echo "$seco" | grep -q "Library/Application Support/Profito" || fallo "el dry-run no nombró Application Support"
 echo "$seco" | grep -q "Granja-de-Cuentas-v2.html" || fallo "el dry-run no nombró la granja"
+echo "$seco" | grep -q '^PROFILE=.*/Library/Application Support/Profito/navegador$' || fallo "el dry-run no usa el perfil aparte de la ventana"
+echo "$seco" | grep -q '^APP_FLAG=--app=http://localhost:8787/Granja-de-Cuentas-v2.html$' || fallo "el dry-run no abre en modo app"
+grep -q -- '--user-data-dir=' "$app/Contents/MacOS/Profito" || fallo "el lanzador instalado no tiene perfil propio"
+grep -q 'Google Chrome.app/Contents/MacOS/Google Chrome' "$app/Contents/MacOS/Profito" || fallo "el lanzador instalado no busca el Chrome de Mac"
 
 if curl -fsS -o /dev/null --max-time 2 http://127.0.0.1:8787/ ; then
   fallo "el puerto 8787 ya está ocupado: no arranco otro servidor"

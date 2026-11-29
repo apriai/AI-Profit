@@ -12,6 +12,9 @@ APP="$RES/app"
 SERVER="$APP/motor/tradinglink.mjs"
 SUPPORT="$HOME/Library/Application Support/Profito"
 LOG="$SUPPORT/tradinglink.log"
+# Perfil aparte, el mismo papel que la carpeta navegador de Windows:
+# así Chrome no añade una pestaña a la ventana que la persona ya tiene abierta.
+PERFIL="$SUPPORT/navegador"
 URL="http://localhost:8787/Granja-de-Cuentas-v2.html"
 
 mkdir -p "$SUPPORT"
@@ -44,6 +47,47 @@ APPLESCRIPT
   fi
 }
 
+# Chrome primero, luego Edge y Brave. El binario se lanza directo, no con
+# «open -a»: eso metería la granja como pestaña en el Chrome que ya está abierto.
+buscar_chromium() {
+  local candidatos=(
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    "$HOME/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
+    "$HOME/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
+    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+    "$HOME/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+  )
+  local c
+  for c in "${candidatos[@]}"; do
+    if [[ -x "$c" ]]; then
+      printf '%s\n' "$c"
+      return 0
+    fi
+  done
+  return 1
+}
+
+abrir_granja() {
+  local bin
+  bin="$(buscar_chromium || true)"
+  if [[ -n "$bin" ]]; then
+    mkdir -p "$PERFIL"
+    log "granja en ventana propia: $bin"
+    nohup "$bin" \
+      --autoplay-policy=no-user-gesture-required \
+      --app="$URL" \
+      --user-data-dir="$PERFIL" \
+      --no-first-run \
+      --no-default-browser-check \
+      >/dev/null 2>&1 &
+    disown || true
+    return 0
+  fi
+  log "sin Chrome, Edge ni Brave; se abre el navegador predeterminado"
+  open "$URL" || aviso "Profito" "No pude abrir el navegador."
+}
+
 arq="$(uname -m)"
 case "$arq" in
   arm64) NODE="$RES/node-arm64/bin/node" ;;
@@ -61,6 +105,14 @@ if [[ "${AI_PROFIT_DRY_RUN:-}" == "1" ]]; then
   echo "SUPPORT=$SUPPORT"
   echo "LOG=$LOG"
   echo "URL=$URL"
+  echo "PROFILE=$PERFIL"
+  echo "APP_FLAG=--app=$URL"
+  bin="$(buscar_chromium || true)"
+  if [[ -n "$bin" ]]; then
+    echo "BROWSER=$bin"
+  else
+    echo "BROWSER=default"
+  fi
   exit 0
 fi
 
@@ -141,10 +193,7 @@ if ! escucha 8787 /; then
 
 El registro está en Biblioteca → Application Support → Profito → tradinglink.log"
 else
-  if ! open -a "Google Chrome" "$URL"; then
-    log "Chrome no está; se abre el navegador predeterminado"
-    open "$URL" || aviso "Profito" "No pude abrir el navegador."
-  fi
+  abrir_granja
 fi
 
 if [[ "$SERVIDOR_NUEVO" == "1" && -n "$PID" ]]; then
