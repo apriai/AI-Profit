@@ -66,7 +66,9 @@ execFileSync('bash', ['-n', fileURLToPath(new URL('./probar.sh', import.meta.url
 const construir = fs.readFileSync(new URL('./construir.mjs', import.meta.url), 'utf8');
 assert.match(construir, /Profito-Mac\.dmg/);
 assert.match(construir, /hdiutil/);
-assert.match(construir, /Applications/);
+assert.match(construir, /ditto/);
+assert.match(construir, /symlinkSync\('\/Applications'/);
+assert.doesNotMatch(construir, /-srcfolder/);
 assert.match(construir, /abrir-granja-icon\.icns/);
 assert.doesNotMatch(construir, /accounts\.json/);
 

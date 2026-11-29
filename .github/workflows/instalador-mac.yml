@@ -40,6 +40,9 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Espacio en disco
+        run: df -h /
+
       - name: Construir Profito-Mac.dmg
         run: node instalador/mac/construir.mjs
 

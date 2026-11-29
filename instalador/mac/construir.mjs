@@ -3,6 +3,7 @@
 // No incluye cuentas ni saldos. No envía órdenes.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -80,25 +81,54 @@ export function construir({
   }
 
   fs.writeFileSync(path.join(dmgDir, 'LEEME.txt'), textoLeeme(), 'utf8');
-  const enlace = path.join(dmgDir, 'Applications');
-  fs.symlinkSync('/Applications', enlace);
 
   const dist = path.join(rootDir, 'dist');
   fs.mkdirSync(dist, { recursive: true });
   const dmg = path.join(dist, 'Profito-Mac.dmg');
   if (sinDmg) {
+    // El enlace se crea dentro del disco ya montado. Aquí solo se deja
+    // para que una carpeta de prueba se vea igual, sin copiar /Applications.
+    const enlace = path.join(dmgDir, 'Applications');
+    if (!fs.existsSync(enlace)) fs.symlinkSync('/Applications', enlace);
     console.log(`APP ${app}`);
     console.log(`BUNDLE ${BUNDLE_ID} ${version}`);
     console.log('Sin disco: este sistema no es macOS o se pidió --sin-dmg.');
     return { app, dmg: null, version };
   }
-  if (fs.existsSync(dmg)) fs.rmSync(dmg);
-  execFileSync('hdiutil', [
-    'create', '-volname', 'Profito', '-srcfolder', dmgDir, '-ov', '-format', 'UDZO', dmg,
-  ], { stdio: 'inherit' });
-  if (!fs.existsSync(dmg)) throw new Error(`No se escribió ${dmg}`);
+  fs.rmSync(cache, { recursive: true, force: true });
+  crearDisco(app, path.join(dmgDir, 'LEEME.txt'), dmg);
   console.log(`LISTO ${dmg}`);
   return { app, dmg, version };
+}
+
+// Crear el disco desde una carpeta seguiría el enlace a /Applications y llenaría el runner.
+// Se arma una imagen del tamaño de la app, se copia con ditto y el enlace se crea ya montado.
+function crearDisco(app, leeme, dmg) {
+  const mb = Number(execFileSync('du', ['-sm', app], { encoding: 'utf8' }).trim().split(/\s+/)[0]) + 128;
+  const tmp = dmg + '.tmp.dmg';
+  fs.rmSync(tmp, { force: true });
+  fs.rmSync(dmg, { force: true });
+  execFileSync('hdiutil', ['create', '-size', `${mb}m`, '-fs', 'HFS+', '-volname', 'Profito', tmp], { stdio: 'inherit' });
+  const punto = fs.mkdtempSync(path.join(os.tmpdir(), 'profito-mnt-'));
+  let montado = false;
+  try {
+    execFileSync('hdiutil', ['attach', tmp, '-mountpoint', punto, '-nobrowse'], { stdio: 'inherit' });
+    montado = true;
+    execFileSync('ditto', [app, path.join(punto, 'Profito.app')], { stdio: 'inherit' });
+    fs.copyFileSync(leeme, path.join(punto, 'LEEME.txt'));
+    fs.symlinkSync('/Applications', path.join(punto, 'Applications'));
+    execFileSync('hdiutil', ['detach', punto], { stdio: 'inherit' });
+    montado = false;
+    const sinExt = dmg.replace(/\.dmg$/, '');
+    execFileSync('hdiutil', ['convert', tmp, '-format', 'UDZO', '-imagekey', 'zlib-level=9', '-o', sinExt], { stdio: 'inherit' });
+  } finally {
+    if (montado) {
+      try { execFileSync('hdiutil', ['detach', punto, '-force'], { stdio: 'inherit' }); } catch { /* ya se desmontó */ }
+    }
+    fs.rmSync(tmp, { force: true });
+  }
+  if (!fs.existsSync(dmg) && fs.existsSync(dmg + '.dmg')) fs.renameSync(dmg + '.dmg', dmg);
+  if (!fs.existsSync(dmg)) throw new Error(`No se escribió ${dmg}`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
