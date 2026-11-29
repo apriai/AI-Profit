@@ -7,7 +7,9 @@ set -u
 raiz="$(cd "$(dirname "$0")/../.." && pwd)"
 pkg="$raiz/dist/Profito-Mac.pkg"
 version="$(tr -d '[:space:]' < "$raiz/VERSION")"
-exp="$(mktemp -d "${TMPDIR:-/tmp}/profito-pkg.XXXXXX")"
+exp="${TMPDIR:-/tmp}/profito-pkg.$$"
+rm -rf "$exp"
+trap 'rm -rf "$exp"' EXIT
 
 fallo() { echo "FALLO: $*" >&2; exit 1; }
 
@@ -99,6 +101,7 @@ if [[ "$nativo" == "arm64" ]]; then nodo="$arm"; else nodo="$x64"; fi
 HOME="$casa" "$nodo" "$app/Contents/Resources/app/motor/tradinglink.mjs" >"$log" 2>&1 &
 pid="$!"
 limpiar() {
+  rm -rf "$exp"
   if [[ -n "${pid:-}" ]]; then
     kill "$pid" 2>/dev/null || true
     pkill -P "$pid" 2>/dev/null || true
