@@ -154,9 +154,9 @@ jobs:
           gh release view $tag 1>$null 2>$null
           if ($LASTEXITCODE -ne 0) {
             if ("${{ github.ref_type }}" -eq "tag") {
-              gh release create $tag $exe --verify-tag --target $sha $latestFlag --title "AI Profit $tag" --notes "Instalador de Windows: Profito-Setup.exe"
+              gh release create $tag $exe --verify-tag --target $sha $latestFlag --title "AI Profit $tag" --notes "Instaladores: Profito-Setup.exe (Windows) y Profito-Mac.pkg (Mac Intel y Apple Silicon)."
             } else {
-              gh release create $tag $exe --target $sha $latestFlag --title "AI Profit $tag" --notes "Instalador de Windows: Profito-Setup.exe"
+              gh release create $tag $exe --target $sha $latestFlag --title "AI Profit $tag" --notes "Instaladores: Profito-Setup.exe (Windows) y Profito-Mac.pkg (Mac Intel y Apple Silicon)."
             }
             if ($LASTEXITCODE -ne 0) { throw "gh release create salio $LASTEXITCODE" }
           } else {

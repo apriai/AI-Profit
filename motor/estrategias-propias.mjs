@@ -1,10 +1,12 @@
-// Estrategias propias de esta computadora. Se guardan solo en estrategias-propias.json
-// en la raíz de TradingLink (junto a motor/). Nunca se suben a GitHub (.gitignore).
+// Estrategias propias de esta computadora. Se guardan solo en estrategias-propias.json.
+// En Windows y en una carpeta de desarrollo, en la raíz (junto a motor/).
+// Dentro de Profito.app, en ~/Library/Application Support/Profito.
+// Nunca se suben a GitHub (.gitignore).
 // El motor las mezcla en strategies.mjs con propia:true. No renombra las de serie.
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { ROOT } from './rutas.mjs';
+import { archivoEstrategias } from './rutas.mjs';
 
 const MAX_BODY = 64 * 1024;
 const MAX_STRATS = 30;
@@ -13,7 +15,7 @@ const MAX_NAME = 40;
 const USD_MAX = 20000;
 const ID_RX = /^propia-[a-z0-9]{6,32}$/;
 
-function archivo() { return process.env.ESTRATEGIAS_PROPIAS_FILE || path.join(ROOT, 'estrategias-propias.json'); }
+function archivo() { return archivoEstrategias(); }
 const fallosAvisados = new Set();
 let ultimoReparo = null;
 

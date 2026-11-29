@@ -9,7 +9,7 @@ import { execFile } from 'node:child_process';
 const SECRETOS = /password|passwd|token|secret|credential|authorization|cookie|api[_-]?key|clave|bearer/i;
 const CLAVES = 'password|passwd|token|secret|credential|authorization|cookie|api[_-]?key|clave|bearer';
 export const TOPE_LOG = 5 * 1024 * 1024;
-const SALTAR_DIR = new Set(['node_modules', '.git', 'motor', 'acceso', 'assets', 'tradingview-mcp', 'instalador', 'node-win', 'dist', 'backups', 'backups-negocio']);
+const SALTAR_DIR = new Set(['node_modules', '.git', 'motor', 'acceso', 'assets', 'tradingview-mcp', 'instalador', 'node-win', 'node-arm64', 'node-x64', 'dist', 'backups', 'backups-negocio']);
 
 export function nombreZip(fecha = new Date()) {
   const p = n => String(n).padStart(2, '0');
@@ -170,6 +170,18 @@ export function empaquetar(archivos) {
   return Buffer.concat([...locales, central, fin]);
 }
 
+// En Mac el Finder muestra «Descargas», pero el disco casi siempre es ~/Downloads.
+// Si esa carpeta no existe y sí ~/Descargas, se usa esa.
+export function rutaDescargas(home, platform = process.platform, existe = fs.existsSync) {
+  if (platform === 'darwin') {
+    const en = path.join(home, 'Downloads');
+    const es = path.join(home, 'Descargas');
+    if (!existe(en) && existe(es)) return es;
+    return en;
+  }
+  return path.join(home, 'Downloads');
+}
+
 export function carpetaDescargas() {
   if (process.platform === 'win32') {
     return new Promise(resolve => {
@@ -181,8 +193,8 @@ export function carpetaDescargas() {
       });
     });
   }
-  const home = process.env.USERPROFILE || process.env.HOME || os.homedir();
-  return Promise.resolve(path.join(home, 'Downloads'));
+  const home = process.env.HOME || os.homedir();
+  return Promise.resolve(rutaDescargas(home, process.platform));
 }
 
 export async function crearPaqueteLogs(opts = {}) {
