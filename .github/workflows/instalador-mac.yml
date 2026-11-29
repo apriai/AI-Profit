@@ -1,0 +1,98 @@
+# Construye Profito-Mac.dmg (Intel y Apple Silicon).
+# - workflow_dispatch: en cualquier rama, sube el disco como artefacto.
+#   Así se puede bajar una prueba antes de mezclar a main. No crea release.
+# - pull_request: igual, artefacto en el chequeo del PR. No crea release.
+# - push a main que cambie VERSION, o etiqueta vX.Y.Z: adjunta el disco
+#   a la release que ya creó el instalador de Windows. No crea la release.
+name: Instalador macOS
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "instalador/mac/**"
+      - "instalador/preparar.mjs"
+      - "motor/rutas.mjs"
+      - "motor/estrategias-propias.mjs"
+      - "motor/descargar-logs.mjs"
+      - "motor/tradinglink.mjs"
+      - ".github/workflows/instalador-mac.yml"
+      - "VERSION"
+      - "assets/abrir-granja-icon.icns"
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+    paths:
+      - "VERSION"
+
+permissions:
+  contents: read
+
+jobs:
+  dmg:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Construir Profito-Mac.dmg
+        run: node instalador/mac/construir.mjs
+
+      - name: Probar la app y el disco
+        run: bash instalador/mac/probar.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Profito-Mac
+          path: dist/Profito-Mac.dmg
+          if-no-files-found: error
+
+  adjuntar:
+    needs: dmg
+    if: github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Profito-Mac
+          path: dist
+
+      - name: Adjuntar a la release que ya existe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            tag="${{ github.ref_name }}"
+          else
+            version="$(tr -d '[:space:]' < VERSION)"
+            tag="v$version"
+          fi
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Etiqueta inesperada: $tag" >&2
+            exit 1
+          fi
+          test -f dist/Profito-Mac.dmg
+          i=1
+          while [[ "$i" -le 12 ]]; do
+            if gh release view "$tag" >/dev/null 2>&1; then
+              gh release upload "$tag" dist/Profito-Mac.dmg --clobber
+              gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx 'Profito-Mac.dmg'
+              echo "ADJUNTADO https://github.com/apriai/AI-Profit/releases/download/$tag/Profito-Mac.dmg"
+              exit 0
+            fi
+            echo "La release $tag todavía no existe (la crea el instalador de Windows). Intento $i."
+            i=$((i + 1))
+            sleep 30
+          done
+          echo "No adjunté el DMG: no apareció la release $tag. El artefacto del job sí quedó." >&2
+          exit 1

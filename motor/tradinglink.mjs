@@ -22,6 +22,7 @@ import { leerEventosDesde, inicioDiaFarm } from './eventos-ventana.mjs';
 import { crearAlgoTv } from './pine-algo.mjs';
 import { manejar } from './rutas-api.mjs';
 const DIR = dataDir();
+console.log('datos:', DIR);
 const TV = TV_CLI;
 const PORT = 8787, EVERY_MS = 5 * 60 * 1000;
 const tv = (...a) => new Promise(r => execFile(process.execPath, [TV, ...a], (e, o) => { try { r(JSON.parse(o)); } catch { r({ success: false }); } }));

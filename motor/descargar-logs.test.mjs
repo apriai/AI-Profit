@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { armarStatus, crearPaqueteLogs, esArchivoLog, listarLogs, redactar, rutaEnZip, TOPE_LOG } from './descargar-logs.mjs';
+import { armarStatus, crearPaqueteLogs, esArchivoLog, listarLogs, redactar, rutaDescargas, rutaEnZip, TOPE_LOG } from './descargar-logs.mjs';
 
 assert.equal(esArchivoLog('colchon.log'), true);
 assert.equal(esArchivoLog('colchon.log.1'), true);
@@ -100,5 +100,9 @@ assert.match(menu, /Descargar Logs y status/);
 assert.ok(menu.indexOf('Resumen de trades en TradingView') < menu.indexOf('Descargar Logs y status'));
 assert.match(html, /\/api\/descargar-logs/);
 assert.match(html, /Guardado en Descargas/);
+
+assert.equal(rutaDescargas('/Users/ana', 'darwin', () => false), path.join('/Users/ana', 'Downloads'));
+assert.equal(rutaDescargas('/Users/ana', 'darwin', p => p.endsWith('Descargas')), path.join('/Users/ana', 'Descargas'));
+assert.equal(rutaDescargas('/Users/ana', 'linux', () => false), path.join('/Users/ana', 'Downloads'));
 
 console.log('descargar-logs ok');

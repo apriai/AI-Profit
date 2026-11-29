@@ -1,7 +1,29 @@
-// Edge headless 9333: clic agente abre color SIEMPRE; en Prueba el pill despierta; fuera de Prueba el pill hace toggle de #tlPanel. Sin trades.
+// Edge o Chrome headless 9333: clic agente abre color SIEMPRE; en Prueba el pill despierta; fuera de Prueba el pill hace toggle de #tlPanel. Sin trades.
+// Sonda local, no va en el instalador. El navegador se busca en Windows y en Mac.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { createRequire } from 'module'; const req = createRequire(process.cwd() + '/tradingview-mcp/package.json');
 const CDP = req('chrome-remote-interface'); const sleep = ms => new Promise(r => setTimeout(r, ms)); const { spawn } = await import('child_process');
-const edge = spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', ['--headless=new', '--remote-debugging-port=9333', '--user-data-dir=' + process.env.TEMP + '/edge9333', '--window-size=1400,850', 'http://localhost:8787/'], { stdio: 'ignore' });
+function binNavegador() {
+  if (process.platform === 'darwin') {
+    const cands = [
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    ];
+    return cands.find(p => fs.existsSync(p)) || cands[0];
+  }
+  if (process.platform === 'win32') {
+    const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+    const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+    if (fs.existsSync(edge)) return edge;
+    if (fs.existsSync(chrome)) return chrome;
+    return edge;
+  }
+  return 'google-chrome';
+}
+const perfil = path.join(os.tmpdir(), 'profito-hero-9333');
+const edge = spawn(binNavegador(), ['--headless=new', '--remote-debugging-port=9333', '--user-data-dir=' + perfil, '--window-size=1400,850', 'http://localhost:8787/'], { stdio: 'ignore' });
 await sleep(7000); const c = await CDP({ port: 9333 }); const { Runtime, Input, Page } = c; await Page.enable(); await sleep(4000);
 const ev = async e => (await Runtime.evaluate({ expression: e, returnByValue: true, awaitPromise: true })).result.value;
 const click = async (x, y) => { for (const t of ['mousePressed', 'mouseReleased']) await Input.dispatchMouseEvent({ type: t, x, y, button: 'left', clickCount: 1 }); };

@@ -10,6 +10,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.12.0] — 2026-11-29
+### Agregado
+- **Profito para Mac** (`Profito-Mac.dmg`). Se arrastra `Profito.app` a Aplicaciones y, con doble clic, se abre TradingView (puerto 9222, solo si aún no escuchaba), el servidor de la granja y la página en Chrome. Si Chrome no está, se abre el navegador de siempre. Si TradingView Desktop no está instalado, un aviso ofrece bajarlo. No queda una ventana de Terminal. No se envían órdenes al abrir ni al cerrar.
+- El disco trae Node para Mac con chip Apple (arm64) y para Mac Intel (x64). No hace falta Homebrew, Terminal ni Rosetta.
+- Los datos de la app (cuentas, historial, `gex-niveles.json`, estrategias propias y el registro) se guardan en `~/Library/Application Support/Profito`. Actualizar o reemplazar la app no los borra.
+- GitHub Actions puede construir el disco en la rama del pull request (artefacto `Profito-Mac`) y, al publicar una versión, lo adjunta a la release junto a `Profito-Setup.exe`.
+### Notas
+- La primera vez, macOS puede pedir confirmación (clic derecho → Abrir) porque el disco no está notarizado. No cambia las órdenes ni la barra de la mascota.
+
 ## [0.11.0] — 2026-11-28
 ### Agregado
 - **«Gex - Put/Call Walls»: nivel secundario (Wall 2).** Para cada ETF (QQQ y SPY) se dibuja, más fino y punteado, el segundo strike más fuerte de calls (Call Wall 2) y de puts (Put Wall 2) si tiene al menos la mitad del GEX del primero, está a más de 2 strikes de Call Wall, Put Wall y Top GEX, y no es el mismo strike en ambos lados (si empatan queda el de mayor GEX). Zero Gamma no cuenta.
