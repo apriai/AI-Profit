@@ -10,6 +10,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.2] — 2026-11-30
+### Corregido
+- **«Gex - Put/Call Walls» ya no se mueve con el precio de NQ.** En cada corte del GEX (cada 30 minutos, de 8:00 a 16:00 ET) la granja lee una vez el precio del gráfico (NQ o MNQ) y el spot de QQQ y de SPY que trajo CBOE, pasa los strikes a un precio fijo de NQ y lo escribe en «Fixed NQ levels». Hasta el corte siguiente las líneas y las zonas se quedan quietas. Si SPY llega tarde o NQ y SPY se separan, el muro ya no persigue a la vela. QQQ y SPY se fijan los dos.
+- La etiqueta sigue mostrando el strike del ETF entre paréntesis, como `(650)` o `(735)`. Si Call y Put caen en el mismo strike, siguen en el mismo precio de NQ: el «+» y el ⚡ no cambian.
+- Desde las 8:00, antes de que abra el ETF, se usa el precio del futuro (ya cotiza) y el spot de CBOE. No depende de que la sesión regular de QQQ o SPY tenga dato en el Pine.
+### Notas
+- No se agregan inputs ni se cambia su orden. «Live ratio» sigue en el Pine por si se elige a mano; la granja deja el estudio en «Fixed NQ levels». El ancho «Half strike spacing» usa el ratio de ese corte. «Fixed points» (±20, el de siempre) no cambia. El Pine pasa a la versión 4 del manifiesto para que el gráfico lo actualice. No cambia las órdenes.
+
 ## [0.13.1] — 2026-11-30
 ### Corregido
 - **«Gex - Put/Call Walls»: los empates se leen en la etiqueta.** Si Call Wall y Put Wall caen en el mismo nivel, queda una sola etiqueta: «NQ Call + Put Wall», o «NQ Call + Put Wall + Top GEX» si también coincide Top GEX. Igual con SPY («SPY Call + Put Wall» / «SPY Call + Put Wall + Top GEX»). Se ocultan la etiqueta, la zona y la línea de Put Wall para que no se monten. Vale en «Live ratio» y en «Fixed NQ levels».

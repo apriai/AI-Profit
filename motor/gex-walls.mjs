@@ -1,8 +1,9 @@
 // «Gex - Put/Call Walls»: niveles 0DTE de QQQ y SPY para el indicador Pine del mismo nombre.
 // Fórmulas tal cual la especificación (GEX = gamma × OI × 100 × spot² × 0.01; calls +, puts −;
 // gamma de Black-Scholes con r = 0.04 si CBOE no la trae; Zero Gamma en una rejilla de ±5 % en pasos de 0.1 %).
-// La granja calcula cada 30 minutos de 8:00 a 16:00 ET (HORAS_ET; más una vez al arrancar) y solo escribe los 8 niveles ETF en los
-// inputs del estudio. El estudio convierte a NQ con su «Live ratio» y dibuja. No envía órdenes.
+// La granja calcula cada 30 minutos de 8:00 a 16:00 ET (HORAS_ET; más una vez al arrancar). En cada corte lee una vez
+// el precio del gráfico (NQ o MNQ) y el spot de CBOE, convierte los strikes a un precio fijo de NQ y lo escribe en
+// «Fixed NQ levels». Hasta el corte siguiente las líneas no se mueven con la vela. No envía órdenes.
 // Con el panel de operar abierto o un trade abierto no se calcula ni se aplica: queda pendiente y corre al cerrarse.
 // Si el ojo está apagado no se baja ni se calcula. Al prenderlo se muestran antes los últimos niveles guardados y luego se calcula uno nuevo.
 import fs from 'node:fs';
@@ -52,6 +53,25 @@ export const INPUTS = [
 // Everything after the original 8 is optional: if the chart's Pine has no input with that name it is skipped
 // (never written to an in_N guess). Keep this count in sync with the original 8 above.
 export const INPUTS_BASE = 8;
+// Precios de NQ ya convertidos. El Pine los dibuja tal cual cuando Mode = "Fixed NQ levels" y no los vuelve a
+// multiplicar por el cierre vivo. Los nombres ya existían: no se agregan inputs ni se mueve su orden.
+// [nombre en el Pine, clave, in_N de respaldo si getInputsInfo no trae el nombre]. Wall 2 solo si ese in_N existe.
+export const INPUTS_NQ = [
+  ['NQ: QQQ Call Wall', 'nqQqqCall', 'in_9'],
+  ['NQ: QQQ Put Wall', 'nqQqqPut', 'in_10'],
+  ['NQ: QQQ Top GEX', 'nqQqqTop', 'in_11'],
+  ['NQ: SPY Call Wall', 'nqSpyCall', 'in_12'],
+  ['NQ: SPY Put Wall', 'nqSpyPut', 'in_13'],
+  ['NQ: SPY Top GEX', 'nqSpyTop', 'in_14'],
+  ['NQ: QQQ Zero Gamma', 'nqQqqZG', 'in_15'],
+  ['NQ: SPY Zero Gamma', 'nqSpyZG', 'in_16'],
+  ['NQ / QQQ', 'nqRatioQqq', 'in_17'],
+  ['NQ / SPY', 'nqRatioSpy', 'in_18'],
+  ['NQ: QQQ Call Wall 2', 'nqQqqCall2', 'in_47'],
+  ['NQ: QQQ Put Wall 2', 'nqQqqPut2', 'in_48'],
+  ['NQ: SPY Call Wall 2', 'nqSpyCall2', 'in_49'],
+  ['NQ: SPY Put Wall 2', 'nqSpyPut2', 'in_50'],
+];
 
 const FMT = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -263,10 +283,35 @@ export function nivelesEtf(json, ahora, r = R, claveVence) {
   };
 }
 
-// NQ = ETF × (NQ ÷ ETF), redondeado a 0.25 (solo para el registro y la referencia; el Pine convierte en vivo).
+// NQ = ETF × (NQ ÷ ETF), redondeado a 0.25 (el tick de NQ). El mismo strike y el mismo spot dan siempre el mismo
+// número: el empate del Pine (a == b) en «Fixed NQ levels» sigue siendo el empate del strike.
 export function aNq(nivel, nq, etf) {
   if (!(nivel > 0) || !(nq > 0) || !(etf > 0)) return null;
   return Math.round(nivel * (nq / etf) * 4) / 4;
+}
+
+// Un corte: los 12 niveles (y el ratio NQ/ETF) quedan en un precio de NQ que ya no depende del tick.
+// `nq` es el cierre del gráfico en ese instante. El spot es el de CBOE (`current_price`), el mismo con el que se
+// calcularon los strikes. En pre-market el futuro ya tiene precio; no hace falta la sesión regular del ETF.
+export function preciosNqFijos(q, s, nq) {
+  if (!(nq > 0)) return null;
+  const L = { qqq: q || {}, spy: s || {} };
+  if (!(L.qqq.spot > 0) && !(L.spy.spot > 0)) return null;
+  const nivel = (sym, campo) => {
+    const src = L[sym];
+    const v = aNq(src[campo], nq, src.spot);
+    return v == null ? 0 : v;
+  };
+  const out = {
+    nqQqqCall: nivel('qqq', 'call'), nqQqqPut: nivel('qqq', 'put'), nqQqqTop: nivel('qqq', 'top'),
+    nqSpyCall: nivel('spy', 'call'), nqSpyPut: nivel('spy', 'put'), nqSpyTop: nivel('spy', 'top'),
+    nqQqqZG: nivel('qqq', 'zeroGamma'), nqSpyZG: nivel('spy', 'zeroGamma'),
+    nqQqqCall2: nivel('qqq', 'call2'), nqQqqPut2: nivel('qqq', 'put2'),
+    nqSpyCall2: nivel('spy', 'call2'), nqSpyPut2: nivel('spy', 'put2'),
+  };
+  if (L.qqq.spot > 0) out.nqRatioQqq = Math.round((nq / L.qqq.spot) * 10000) / 10000;
+  if (L.spy.spot > 0) out.nqRatioSpy = Math.round((nq / L.spy.spot) * 10000) / 10000;
+  return out;
 }
 
 export function valoresInputs(q, s) {
@@ -281,13 +326,15 @@ export function valoresInputs(q, s) {
   };
 }
 
-// Escribe los 8 niveles (y Mode = Live ratio) en el estudio «Gex - Put/Call Walls» del gráfico activo.
+// Escribe los niveles ETF en el estudio «Gex - Put/Call Walls». Si el corte trae precios de NQ (`nqQqqCall` y el resto),
+// pone Mode = "Fixed NQ levels" y escribe esos precios: el Pine no vuelve a multiplicar por el cierre vivo.
+// Sin esos precios (un guardado viejo, o aún no hay lectura de NQ) deja Mode = "Live ratio" y no toca los NQ fijos.
 // Solo se escriben los inputs que cambian (nunca la lista completa que devuelve getInputValues): esa lista trae también
 // los inputs internos de Pine («text», «pineId», «pineVersion», «pineFeatures») y escribirlos de vuelta, ya sin su envoltorio
 // {v, f, t}, deja el estudio dañado en TradingView («runtime error» / no se puede leer el Pine).
 // Si el estudio ya está dañado (TradingView lo dejó sin inputs) y `reparar` es true, se quita del gráfico para que la granja lo reinstale.
 export function expresionAplicar(valores, { nombre = GEX_WALLS_NOMBRE, studyId = '', reparar = false } = {}) {
-  const job = JSON.stringify({ nombre, studyId: String(studyId || ''), valores, inputs: INPUTS, base: INPUTS_BASE, reparar: !!reparar });
+  const job = JSON.stringify({ nombre, studyId: String(studyId || ''), valores, inputs: INPUTS, base: INPUTS_BASE, inputsNq: INPUTS_NQ, reparar: !!reparar });
   return `(async function(){
     var J=${job};
     var api=window.TradingViewApi; if(!api||typeof api.activeChart!=='function') return {ok:false,motivo:'sin-tv'};
@@ -310,11 +357,31 @@ export function expresionAplicar(valores, { nombre = GEX_WALLS_NOMBRE, studyId =
     var nombres={}; try{ var info=typeof st.getInputsInfo==='function'?st.getInputsInfo():[]; for(var k=0;k<info.length;k++){ var it=info[k]; if(it&&it.type!=='color'&&it.name&&!nombres[it.name]) nombres[it.name]=it.id; } }catch(e){}
     var ids={}; ids.mode=nombres['Mode']||'in_0';
     for(var m=0;m<J.inputs.length;m++){ var hallado=nombres[J.inputs[m][0]]; if(hallado) ids[J.inputs[m][1]]=hallado; else if(m<J.base) ids[J.inputs[m][1]]='in_'+(m+1); }
-    var quiero={}; quiero[ids.mode]='Live ratio';
+    var actual=st.getInputValues()||[];
+    function esta(id){ for(var e=0;e<actual.length;e++){ if(String(actual[e].id)===String(id)) return true; } return false; }
+    var quiero={};
+    var fijo=false;
+    // Solo se congela si este corte trae precios de NQ y el estudio tiene los inputs de QQQ y de SPY.
+    if(J.valores && J.valores.nqQqqCall!==undefined && J.inputsNq){
+      for(var ni=0;ni<J.inputsNq.length;ni++){
+        var def=J.inputsNq[ni], nk=def[1];
+        if(J.valores[nk]===undefined) continue;
+        var nid=nombres[def[0]]||'';
+        if(!nid || !esta(nid)) nid=(def[2] && esta(def[2]))?def[2]:'';
+        if(nid) ids[nk]=nid;
+      }
+      if(ids.nqQqqCall && ids.nqSpyCall){
+        fijo=true;
+        for(var ni2=0;ni2<J.inputsNq.length;ni2++){
+          var nk2=J.inputsNq[ni2][1];
+          if(ids[nk2] && J.valores[nk2]!==undefined) quiero[ids[nk2]]=J.valores[nk2];
+        }
+      }
+    }
+    quiero[ids.mode]=fijo?'Fixed NQ levels':'Live ratio';
     for(var m2=0;m2<J.inputs.length;m2++){ var clave=J.inputs[m2][1]; if(ids[clave] && (m2<J.base || J.valores[clave]!==undefined)) quiero[ids[clave]]=J.valores[clave]; }
     var esperados=Object.keys(quiero).length;
     function tiene(k){ return Object.prototype.hasOwnProperty.call(quiero,k); }
-    var actual=st.getInputValues()||[];
     var vistos=0; for(var a=0;a<actual.length;a++){ if(tiene(actual[a].id)) vistos++; }
     // Estudio dañado: TradingView lo dejó sin sus inputs (ninguno de los in_N). Se quita para que la granja lo reinstale limpio.
     function danado(lista){ if(!lista.length) return true; for(var d=0;d<lista.length;d++){ if(/^in_\\d+$/.test(String(lista[d].id))) return false; } return true; }
@@ -354,6 +421,24 @@ export function expresionAplicar(valores, { nombre = GEX_WALLS_NOMBRE, studyId =
   })()`;
 }
 
+// Precio del gráfico activo, una vez por corte. El futuro ya cotiza en pre-market (antes de las 9:30).
+// Solo NQ o MNQ: el precio es el mismo. Otro símbolo no se usa, para no clavar los muros en un mercado distinto.
+export function expresionPrecioNq() {
+  return `(function(){
+    try{
+      var api=window.TradingViewApi; if(!api||!api._activeChartWidgetWV) return {ok:false,motivo:'sin-tv'};
+      var ms=api._activeChartWidgetWV.value()._chartWidget.model().mainSeries();
+      var sym=''; try{ sym=String(ms.symbol()||''); }catch(e){}
+      var fr=''; try{ var si=ms.symbolInfo&&ms.symbolInfo(); fr=si&&si.front_contract?String(si.front_contract):''; }catch(e2){}
+      var nombre=(fr||sym).toUpperCase().replace(/^.*:/,'');
+      if(!/^M?NQ/.test(nombre)) return {ok:false,motivo:'el gráfico no es NQ',symbol:sym,front:fr};
+      var px=NaN; try{ px=+ms.bars().last().value[4]; }catch(e3){}
+      if(!(px>0)) return {ok:false,motivo:'sin precio',symbol:sym,front:fr};
+      return {ok:true,price:px,symbol:sym,front:fr};
+    }catch(e){ return {ok:false,motivo:String(e&&e.message||e)}; }
+  })()`;
+}
+
 export async function bajarEtf(sym, fetchImpl = globalThis.fetch) {
   const t0 = Date.now();
   const ac = new AbortController();
@@ -376,7 +461,8 @@ export function lineaWalls(r) {
   const q = r.qqq || {}; const s = r.spy || {};
   const t = `descarga QQQ ${r.qqqMs} ms · SPY ${r.spyMs} ms · cálculo ${r.calculoMs} ms (zero γ ${r.zgMs} ms) · aplicar ${r.aplicarMs == null ? '—' : r.aplicarMs + ' ms'} · total ${r.totalMs} ms`;
   const niv = `QQQ ${n2(q.spot)} call ${n2(q.call)} put ${n2(q.put)} top ${n2(q.top)} zg ${n2(q.zeroGamma)} (${q.contratos || 0}) · SPY ${n2(s.spot)} call ${n2(s.call)} put ${n2(s.put)} top ${n2(s.top)} zg ${n2(s.zeroGamma)} (${s.contratos || 0}) · call2/put2 QQQ ${n2(q.call2)}/${n2(q.put2)} SPY ${n2(s.call2)}/${n2(s.put2)} · ⚡ QQQ ${q.flags || 0} SPY ${s.flags || 0}`;
-  return `${cab} ${t} · ${niv}${r.error ? ` · error: ${r.error}` : r.nota ? ` · ${r.nota}` : ''}`;
+  const fijo = r.nq > 0 ? ` · NQ ${n2(r.nq)} fijo` : '';
+  return `${cab} ${t} · ${niv}${fijo}${r.error ? ` · error: ${r.error}` : r.nota ? ` · ${r.nota}` : ''}`;
 }
 
 const GUARDADO = 'gex-niveles.json';
@@ -390,14 +476,17 @@ function leerGuardado(dir) {
     for (const [, k] of INPUTS) {
       if (!Number.isFinite(Number(j.valores[k]))) j.valores[k] = 0;
     }
-    return { turno: String(j.turno), at: String(j.at || ''), valores: j.valores, qqq: {}, spy: {}, qqqMs: 0, spyMs: 0, calculoMs: 0, zgMs: 0, t0: Date.now() };
+    const nq = Number(j.nq);
+    return { turno: String(j.turno), at: String(j.at || ''), valores: j.valores, nq: nq > 0 ? nq : null, qqq: {}, spy: {}, qqqMs: 0, spyMs: 0, calculoMs: 0, zgMs: 0, t0: Date.now() };
   } catch { return null; }
 }
 function guardar(dir, u) {
   try {
     fs.mkdirSync(dir, { recursive: true });
     const tmp = path.join(dir, `${GUARDADO}.tmp-${process.pid}`);
-    fs.writeFileSync(tmp, JSON.stringify({ turno: u.turno, at: u.at, valores: u.valores }));
+    const guardado = { turno: u.turno, at: u.at, valores: u.valores };
+    if (u.nq > 0) guardado.nq = u.nq;
+    fs.writeFileSync(tmp, JSON.stringify(guardado));
     fs.renameSync(tmp, path.join(dir, GUARDADO));
   } catch {}
 }
@@ -497,6 +586,22 @@ export function crearGexWalls(opts = {}) {
     return { res, aplicarMs, linea, cambio, ok: !!(res && res.ok) };
   }
 
+  // Una lectura de NQ por corte. Si falla, no se marca el turno: se reintenta y los muros anteriores se quedan.
+  async function fijarNq(r) {
+    if (!opts.precioNq) return { ok: true };
+    if (!(r.qqq && r.qqq.contratos) && !(r.spy && r.spy.contratos)) return { ok: true };
+    let lee;
+    try { lee = await opts.precioNq(); }
+    catch (e) { return { ok: false, motivo: `precio NQ: ${e && e.message || e}` }; }
+    const px = typeof lee === 'number' ? lee : (lee && lee.ok !== false ? Number(lee.price) : NaN);
+    if (!(px > 0)) return { ok: false, motivo: `precio NQ: ${(lee && lee.motivo) || 'sin precio'}` };
+    const fijos = preciosNqFijos(r.qqq, r.spy, px);
+    if (!fijos) return { ok: false, motivo: 'precio NQ: sin spot de QQQ ni de SPY' };
+    Object.assign(r.valores, fijos);
+    r.nq = px;
+    return { ok: true };
+  }
+
   async function correr() {
     if (ocupado) return { saltado: 'ocupado' };
     ocupado = true;
@@ -527,6 +632,13 @@ export function crearGexWalls(opts = {}) {
         if (ultimo && aplicadoFirma !== firma(ultimo)) await escribir('ultimo guardado');
         const r = await calcular(turno || 'arranque', { reserva: !ultimo });
         if (r.error) { falloHasta = ahora() + (opts.reintentoMs || 2 * 60 * 1000); return r; }
+        const fijo = await fijarNq(r);
+        if (!fijo.ok) {
+          const linea = lineaWalls({ ...r, aplicarMs: null, totalMs: ahora() - r.t0, error: fijo.motivo });
+          anotar(opts.dir, linea);
+          falloHasta = ahora() + (opts.reintentoMs || 2 * 60 * 1000);
+          return { error: fijo.motivo, linea };
+        }
         hecho = turno; arranque = false;
         if (!r.qqq.contratos && !r.spy.contratos) {
           const linea = lineaWalls({ ...r, aplicarMs: null, totalMs: ahora() - r.t0, nota: 'sin opciones 0DTE hoy' });
