@@ -10,6 +10,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.1] — 2026-11-30
+### Corregido
+- **«Gex - Put/Call Walls»: los empates se leen en la etiqueta.** Si Call Wall y Put Wall caen en el mismo nivel, queda una sola etiqueta: «NQ Call + Put Wall», o «NQ Call + Put Wall + Top GEX» si también coincide Top GEX. Igual con SPY («SPY Call + Put Wall» / «SPY Call + Put Wall + Top GEX»). Se ocultan la etiqueta, la zona y la línea de Put Wall para que no se monten. Vale en «Live ratio» y en «Fixed NQ levels».
+- Si Call Wall 2 y Put Wall 2 caen en el mismo strike, se ven los dos: «NQ Call + Put Wall 2 ⚡» (o «SPY Call + Put Wall 2 ⚡»). El color es el del muro con más GEX; si empatan, el del call. Se dibuja una sola línea.
+- Si un Wall 2 cae exactamente sobre Call Wall, Put Wall o Top GEX, la etiqueta dice cuál: «NQ Call Wall + Put Wall 2 ⚡», «NQ Put Wall + Call Wall 2 ⚡», «NQ Top GEX + Call Wall 2 ⚡» (y lo mismo en SPY). El ⚡ no se pierde si alguno de los dos muros lo tenía.
+### Notas
+- No se agregan inputs ni se cambia su orden: lo guardado en TradingView sigue. El Pine pasa a la versión 3 del manifiesto para que el gráfico lo actualice. No cambia las órdenes.
+
 ## [0.13.0] — 2026-11-30
 ### Agregado
 - **Hora del dato en la pastilla del GEX.** Al pasar el cursor (o el foco) sobre «GEX + · Día de rango» o «GEX − · Día de expansión», el globo muestra en letra pequeña cuándo se actualizó el signo (`at`) y cuándo los muros (`walls.at`). Si es de hoy dice «hoy 12:39 p. m.»; si no, «26 nov, 12:39 p. m.». Sin dato dice «sin dato».
