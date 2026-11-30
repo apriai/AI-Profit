@@ -37,7 +37,7 @@ float spyRatioIn = input.float(36.4235, "NQ / SPY", step = 0.0001, group = gR)
 string gZ = "Zones"
 string widthMode = input.string("Fixed points", "Zone width", options = ["Fixed points", "Half strike spacing", "ATR %"], group = gZ,
      tooltip = "Fixed points: ± the points below. Half strike spacing: ± half a strike converted to NQ (QQQ $1 ≈ 41 pts, SPY $1 ≈ 36 pts). ATR %: ± a % of the ATR on the timeframe below.")
-float fixedHW   = input.float(20.0, "Fixed: ± points", minval = 0.25, step = 0.25, group = gZ)
+float fixedHW   = input.float(9.0, "Fixed: ± points", minval = 0.25, step = 0.25, group = gZ)
 float qqqStep   = input.float(1.0,  "QQQ strike spacing ($)", minval = 0.5, step = 0.5, group = gZ)
 float spyStep   = input.float(1.0,  "SPY strike spacing ($)", minval = 0.5, step = 0.5, group = gZ)
 float atrPct    = input.float(50.0, "ATR %: ± % of ATR", minval = 1.0, step = 5.0, group = gZ)

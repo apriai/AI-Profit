@@ -5265,7 +5265,7 @@ function qu(){dh.update();const n=Math.min(dh.getDelta(),jx);qo+=n;const e=qo;fo
   <span class="sep"></span>
   <span id="tlGexBadge" class="gexBadge gex-off" data-state="off" tabindex="0" aria-describedby="tlGexTip" aria-label="GEX no disponible">
     <span class="gexMain"><b class="gexSign"></b><span class="gexDot" hidden>·</span><span class="gexLabel">GEX no disponible</span></span>
-    <span id="tlGexTip" class="gexTip" role="tooltip"><span class="gexTipTit">GEX no disponible</span><span class="gexTipWhen"><span class="gexTipLine" data-k="signo">Signo · sin dato</span><span class="gexTipLine" data-k="muros">Muros · sin dato</span></span></span>
+    <span id="tlGexTip" class="gexTip" role="tooltip"><span class="gexTipTit">GEX no disponible</span><span class="gexTipWhen"><span class="gexTipLine" data-k="spy">SPY 0DTE · sin dato</span><span class="gexTipLine" data-k="qqq">QQQ 0DTE · sin dato</span><span class="gexTipLine" data-k="total">GEX Total · sin dato</span><span class="gexTipLine" data-k="signo">Signo · sin dato</span><span class="gexTipLine" data-k="muros">Muros · sin dato</span></span></span>
   </span>
   <span class="algoswrap">
     <button type="button" id="tlAlgosBtn" title="Profito Algoritmo" aria-label="Profito Algoritmo" aria-expanded="false" aria-haspopup="true"><span class="ico" aria-hidden="true">✨</span></button>
@@ -6591,7 +6591,7 @@ setTimeout(hook,600);})();</script>
   };
 })();
 </script>
-<div id="tl-version" style="position:fixed;left:8px;bottom:4px;z-index:9;font:10px/1 system-ui,-apple-system,Segoe UI,sans-serif;color:#9aa3b2;opacity:.38;pointer-events:none;user-select:none">v0.13.3</div>
+<div id="tl-version" style="position:fixed;left:8px;bottom:4px;z-index:9;font:10px/1 system-ui,-apple-system,Segoe UI,sans-serif;color:#9aa3b2;opacity:.38;pointer-events:none;user-select:none">v0.13.4</div>
 <script>(function(){var e=document.getElementById("tl-version");if(!e)return;try{fetch("/api/version",{cache:"no-store"}).then(function(r){return r.ok?r.text():""}).then(function(t){t=(t||"").trim();if(/^\d+\.\d+\.\d+$/.test(t))e.textContent="v"+t}).catch(function(){})}catch(x){}})();</script>
 <script>/* 0.7.0: Profito duerme al abrir (granja en pausa), riega con laptop durante un trade, y etiquetas de cuentas con saldo y etapa. Solo visual: no toca el motor de trading. */
 (function(){
@@ -7247,10 +7247,11 @@ window.__tlPropia={open,close,syncSize};
     return dia+", "+hm;
   }
   var STATES={
-    rango:{cls:"gex-rango",sign:"GEX +",label:"Día de rango",title:"GEX + · Día de rango",tip:"Gamma neta positiva: el día tiende a quedarse en rango."},
-    expansion:{cls:"gex-expansion",sign:"GEX −",label:"Día de expansión",title:"GEX − · Día de expansión",tip:"Gamma neta negativa: el día tiende a expandirse."},
+    rango:{cls:"gex-rango",sign:"GEX +",label:"SPY 0DTE",title:"GEX + · SPY 0DTE",tip:"Gamma neta positiva: el día tiende a quedarse en rango."},
+    expansion:{cls:"gex-expansion",sign:"GEX −",label:"SPY 0DTE",title:"GEX − · SPY 0DTE",tip:"Gamma neta negativa: el día tiende a expandirse."},
     off:{cls:"gex-off",sign:"",label:"GEX no disponible",title:"GEX no disponible",tip:"GEX no disponible"}
   };
+  var TIP0={spy:"SPY 0DTE · sin dato",qqq:"QQQ 0DTE · sin dato",total:"GEX Total · sin dato"};
   function apply(state){
     var s=STATES[state]||STATES.off;
     badge.dataset.state=STATES[state]?state:"off";
@@ -7267,6 +7268,11 @@ window.__tlPropia={open,close,syncSize};
     var w=j&&j.walls;
     if(signo)signo.textContent="Signo · "+fmtCuando(j&&j.at);
     if(muros)muros.textContent="Muros · "+fmtCuando(w&&w.at);
+    var tipJ=j&&j.tip;
+    ["spy","qqq","total"].forEach(function(k){
+      var el=tip.querySelector('[data-k="'+k+'"]');
+      if(el)el.textContent=(tipJ&&tipJ[k])||TIP0[k];
+    });
   }
   function tick(){
     fetch("/api/gex",{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).then(function(j){
