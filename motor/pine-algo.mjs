@@ -28,7 +28,9 @@ export function estudiosAlgo(lista) {
   return (Array.isArray(lista) ? lista : []).filter(s => esElAlgo(s && (s.name || s.title || s.description)));
 }
 
-// nada: ya está y la versión coincide. actualizar: está, hay que reescribir el script sin duplicarlo.
+// nada: ya está, la versión coincide y esa revisión es la que está montada.
+// actualizar: está en el gráfico, pero save/next no cambia la revisión de la instancia
+// ya montada (tampoco al recargar TradingView): hay que quitarla y volver a insertarla.
 // instalar: no está en el gráfico. deduplicar: hay más de uno y la versión ya es la buena.
 // script$user;<hash> (Desktop 3.5.0), USER;<hash>, PUB;, STD; y Script$KIND;<hash> son el mismo estudio.
 export function formasEstudio(id) {
@@ -213,8 +215,8 @@ return {ok:true, mirar:true, enGrafico:estudios.length, visible:estudios.length?
 })()`;
 }
 
-export function exprAlgo({ source, nombre = ALGO_NOMBRE, version = ALGO_VERSION, versionGuardada = '', studyIdGuardado = '', anterior = '' } = {}) {
-  const datos = JSON.stringify({ source: String(source || ''), nombre, version, versionGuardada: String(versionGuardada || ''), studyId: String(studyIdGuardado || ''), anterior: String(anterior || '') });
+export function exprAlgo({ source, nombre = ALGO_NOMBRE, version = ALGO_VERSION, versionGuardada = '', studyIdGuardado = '', anterior = '', forzarReemplazo = false } = {}) {
+  const datos = JSON.stringify({ source: String(source || ''), nombre, version, versionGuardada: String(versionGuardada || ''), studyId: String(studyIdGuardado || ''), anterior: String(anterior || ''), forzar: !!forzarReemplazo });
   return `(async function(){
 var D=${datos};
 ${ESCANEO}
@@ -256,6 +258,43 @@ function ocultarEstudio(id){
   if(!id) return;
   try{ var c=chart(); var st=c&&c.getStudyById&&c.getStudyById(id); if(st&&typeof st.setVisible==='function') st.setVisible(false); }catch(e){}
 }
+function esInputUsuario(id){ return /^in_\\d+$/.test(String(id||'')); }
+function leerInputsUsuario(id){
+  var out=[];
+  try{
+    var c=chart(); var st=c&&c.getStudyById&&c.getStudyById(id);
+    if(!st||typeof st.getInputValues!=='function') return out;
+    var lista=st.getInputValues()||[];
+    for(var i=0;i<lista.length;i++){
+      var it=lista[i]||{};
+      if(esInputUsuario(it.id)) out.push({id:String(it.id), value:it.value});
+    }
+  }catch(e){}
+  return out;
+}
+async function ponerInputs(id, valores){
+  if(!id||!valores||!valores.length) return;
+  var tengo={};
+  for(var i=0;i<valores.length;i++){ var v=valores[i]; if(v&&esInputUsuario(v.id)) tengo[String(v.id)]=v.value; }
+  var claves=Object.keys(tengo); if(!claves.length) return;
+  for(var w=0;w<8;w++){
+    try{
+      var c=chart(); var st=c&&c.getStudyById&&c.getStudyById(id);
+      if(st&&typeof st.getInputValues==='function'&&typeof st.setInputValues==='function'){
+        var actual=st.getInputValues()||[];
+        var cambios=[];
+        for(var j=0;j<actual.length;j++){
+          var iid=String(actual[j]&&actual[j].id||'');
+          if(!Object.prototype.hasOwnProperty.call(tengo, iid)) continue;
+          if(actual[j].value===tengo[iid]) continue;
+          cambios.push({id:iid, value:tengo[iid]});
+        }
+        if(actual.length){ if(cambios.length) st.setInputValues(cambios); return; }
+      }
+    }catch(e){}
+    await new Promise(function(r){ setTimeout(r, 150); });
+  }
+}
 function porNombre(n){return todos().filter(function(s){return String(s.name||'').trim().toLowerCase()===String(n||'').toLowerCase()});}
 function abrirEditor(){
   var bar=window.TradingView&&window.TradingView.bottomWidgetBar;
@@ -287,8 +326,8 @@ function escribirEditor(){
 return (async function(){
   var viejos=D.anterior?porNombre(D.anterior).filter(function(s){return !mismo(s.name);}):[];
   var estudios=lista();
-  if(estudios.length>0 && D.versionGuardada===D.version && estudios.length<2 && !viejos.length) return {ok:true, estado:'instalado', version:D.version, enGrafico:estudios.length, plan:'nada', visible:!estudios[0].oculto, studyId:estudios[0].id||''};
-  if(estudios.length>1 && D.versionGuardada===D.version && !viejos.length){
+  if(!D.forzar && estudios.length>0 && D.versionGuardada===D.version && estudios.length<2 && !viejos.length) return {ok:true, estado:'instalado', version:D.version, enGrafico:estudios.length, plan:'nada', visible:!estudios[0].oculto, studyId:estudios[0].id||''};
+  if(!D.forzar && estudios.length>1 && D.versionGuardada===D.version && !viejos.length){
     var quedan=quitarExtras(estudios);
     return {ok:quedan<=1, estado:quedan<=1?'instalado':'error', version:D.version, enGrafico:quedan, plan:'deduplicar'};
   }
@@ -300,7 +339,8 @@ return (async function(){
     else if(viejosGuardados[0]) id=idDe(viejosGuardados[0]);
   }catch(e){ id=''; }
   var guardado=id;
-  try{ guardado=(await guardar(id))||id; }catch(eGuardar){
+  var guardadoOk=false;
+  try{ guardado=(await guardar(id))||id; guardadoOk=true; }catch(eGuardar){
     abrirEditor();
     if(!escribirEditor()) return {ok:false, estado:'error', motivo:String(eGuardar&&eGuardar.message||eGuardar)};
     guardado=id;
@@ -309,24 +349,44 @@ return (async function(){
   escribirEditor();
   var tras=lista();
   var studyId='';
+  // La instancia ya montada sigue anclada a la revisión vieja del layout. Hay que quitarla y poner la última.
+  var reemplazar=!!(guardadoOk && tras.length && (D.forzar || D.versionGuardada!==D.version));
+  var estabaOculto=!!(tras[0] && tras[0].oculto);
+  var inputsViejos=reemplazar&&tras[0] ? leerInputsUsuario(tras[0].id) : [];
+  if(reemplazar){
+    quitarIds(tras);
+    tras=lista();
+    if(tras.length){ quitarIds(tras); tras=lista(); }
+    if(tras.length) return {ok:false, estado:'error', motivo:'no pude quitar la versión vieja del gráfico', enGrafico:tras.length, scriptId:guardado||id, plan:'actualizar'};
+  }
   if(!tras.length){
     try{ studyId=await poner(guardado||id); }catch(ePoner){ return {ok:false, estado:'error', motivo:String(ePoner&&ePoner.message||ePoner), scriptId:guardado||id}; }
     if(studyId) D.studyId=String(studyId);
     tras=lista();
-    if(!tras.length && studyId) tras=[{id:String(studyId), name:D.nombre}];
+    if(!tras.length && studyId) tras=[{id:String(studyId), name:D.nombre, oculto:!!(reemplazar&&estabaOculto)}];
   } else if(tras.length>1) {
     quitarExtras(tras);
     tras=lista();
   }
+  if(reemplazar && studyId && tras.length>1){
+    var conservar=String(studyId);
+    quitarIds(tras.filter(function(s){ return String(s.id)!==conservar; }));
+    tras=lista();
+    if(!tras.length) tras=[{id:conservar, name:D.nombre, oculto:!!estabaOculto}];
+  }
   if(viejos.length) quitarIds(viejos);
   tras=lista();
-  if(viejos.length && viejos[0].oculto && tras[0] && tras[0].id) ocultarEstudio(tras[0].id);
+  var idNuevo=(reemplazar && studyId) ? String(studyId) : ((tras[0] && tras[0].id) || studyId || '');
+  if(reemplazar && inputsViejos.length && idNuevo) await ponerInputs(idNuevo, inputsViejos);
+  var ocultar=(viejos.length && viejos[0].oculto) || (reemplazar && estabaOculto);
+  if(ocultar && idNuevo) ocultarEstudio(idNuevo);
   tras=lista();
-  if(!tras.length && studyId) tras=[{id:String(studyId), name:D.nombre, oculto:!!(viejos[0]&&viejos[0].oculto)}];
+  if(!tras.length && (studyId||idNuevo)) tras=[{id:String(studyId||idNuevo), name:D.nombre, oculto:!!ocultar}];
   if(!tras.length) return {ok:false, estado:'error', motivo:'no quedó en el gráfico', enGrafico:0, scriptId:guardado||id};
   var visibleFinal=!tras[0].oculto;
-  if(viejos.length && viejos[0].oculto) visibleFinal=false;
-  return {ok:true, estado:'instalado', version:D.version, enGrafico:1, visible:visibleFinal, studyId:tras[0].id||studyId, scriptId:guardado||id, plan:viejos.length?'migrar':(estudios.length?'actualizar':'instalar')};
+  if(ocultar) visibleFinal=false;
+  var idFinal=(reemplazar && studyId) ? String(studyId) : (tras[0].id||studyId);
+  return {ok:true, estado:'instalado', version:D.version, enGrafico:1, visible:visibleFinal, studyId:idFinal, scriptId:guardado||id, reemplazado:!!reemplazar, plan:viejos.length?'migrar':(estudios.length?'actualizar':'instalar')};
 })();
 })()`;
 }
@@ -726,6 +786,7 @@ export function crearAlgoTv({
   pineDir = PINE_DIR,
   evaluar,
   log = () => {},
+  alReemplazar = () => {},
 } = {}) {
   const archivo = path.join(dir, 'algo-tv.json');
   const manifiesto = cargarManifiesto(pineDir);
@@ -825,6 +886,12 @@ export function crearAlgoTv({
       return { ok: false, motivo: String(e && e.message || e), ...estado() };
     }
   }
+  function revisionMontada(r, prev, version, enGrafico) {
+    if (!r || r.estado !== 'instalado') return prev.montado || '';
+    if (r.reemplazado || r.plan === 'instalar' || r.plan === 'nada' || r.plan === 'deduplicar') return version;
+    if (r.plan === 'migrar' && (r.reemplazado || !(enGrafico > 0) || prev.montado === version)) return version;
+    return prev.montado || '';
+  }
   function cerrarAviso(listos) {
     memoria.fase = listos ? 'listos' : null;
     memoria.faseHasta = listos ? Date.now() + 12000 : 0;
@@ -840,12 +907,16 @@ export function crearAlgoTv({
     const plan = planAlgo({ enGrafico: sondeo.enGrafico, versionGuardada: prev.version || '', version: m.version });
     const migrar = (sondeo.viejos || 0) > 0;
     const yaEnGrafico = sondeo.enGrafico === 1 && !migrar && !prev.version;
-    if ((plan === 'nada' && !migrar) || yaEnGrafico) {
+    const yaMontado = prev.montado === m.version;
+    // «montado» es la versión cuya instancia se insertó en el gráfico. Si falta, el registro puede decir
+    // v3 y el layout seguir con la revisión vieja: hay que quitarla y volver a insertarla una vez.
+    if ((plan === 'nada' && !migrar && yaMontado) || yaEnGrafico) {
       const visible = sondeo.visible === true ? true : sondeo.visible === false ? false : null;
-      publicar(m.nombre, { estado: 'instalado', motivo: '', visible, studyId: sondeo.studyId || prev.studyId || '' }, m.version);
+      publicar(m.nombre, { estado: 'instalado', motivo: '', visible, studyId: sondeo.studyId || prev.studyId || '', montado: m.version }, m.version);
       return { trabajo: false, fallo: false };
     }
-    const anuncia = plan === 'instalar' || plan === 'actualizar' || migrar;
+    const reponer = (sondeo.enGrafico || 0) > 0 && !yaMontado;
+    const anuncia = plan === 'instalar' || plan === 'actualizar' || migrar || reponer;
     if (anuncia) {
       memoria.fase = 'instalando';
       memoria.faseHasta = 0;
@@ -857,7 +928,7 @@ export function crearAlgoTv({
       r = await evaluar(exprAlgo({
         source, nombre: m.nombre, version: m.version,
         versionGuardada: prev.version || '', studyIdGuardado: prev.studyId || sondeo.studyId || '',
-        anterior: m.anterior || '',
+        anterior: m.anterior || '', forzarReemplazo: reponer,
       }));
     } catch (e) {
       const msg = String(e && e.message || e);
@@ -872,9 +943,15 @@ export function crearAlgoTv({
     }
     log('algo:', m.nombre, 'instalado v' + m.version + (r.plan ? ' (' + r.plan + ')' : ''));
     const visible = typeof r.visible === 'boolean' ? r.visible : (sondeo.visible === true ? true : sondeo.visible === false ? false : prev.visible);
-    publicar(m.nombre, { estado: 'instalado', motivo: '', visible, scriptId: r.scriptId || prev.scriptId || '', studyId: r.studyId || sondeo.studyId || prev.studyId || '' }, m.version);
+    const studyId = r.studyId || sondeo.studyId || prev.studyId || '';
+    const montado = revisionMontada(r, prev, m.version, sondeo.enGrafico);
+    publicar(m.nombre, { estado: 'instalado', motivo: '', visible, scriptId: r.scriptId || prev.scriptId || '', studyId, montado }, m.version);
     if (m.anterior && memoria.algos[m.anterior]) delete memoria.algos[m.anterior];
     try { guardarEstado(archivo, memoria); } catch {}
+    if (r.reemplazado) {
+      try { await alReemplazar({ nombre: m.nombre, studyId, visible }); }
+      catch (e) { log('algo: al reemplazar', m.nombre, e && e.message); }
+    }
     return { trabajo: anuncia, fallo: false };
   }
   async function quitarRetirados() {

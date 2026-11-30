@@ -3,7 +3,7 @@ indicator("Gex - Put/Call Walls", shorttitle = "Gex - Put/Call Walls", overlay =
 
 // ───────── Mode ─────────
 string mode    = input.string("Live ratio", "Mode", options = ["Live ratio", "Fixed NQ levels"], group = "Mode",
-     tooltip = "Live ratio: ETF strike x (NQ / ETF), updates with the chart. Fixed: uses the NQ prices below.")
+     tooltip = "Live ratio: ETF strike x (NQ / ETF), updates with the chart. Fixed: the NQ prices below. The farm writes them every 30 min (8:00-16:00 ET) so the lines stay put until the next GEX update.")
 bool   useLive = mode == "Live ratio"
 
 // ───────── ETF strikes (0DTE). La granja los llena cada 30 minutos de 8:00 a 16:00 ET. 0 = sin nivel ─────────
@@ -81,7 +81,9 @@ bool  showBolt = input.bool(true, "Show ⚡ on double-strength levels", group = 
 int   qqqFlg   = input.int(0, "QQQ Double flags", minval = 0, maxval = 31, group = gE, tooltip = "Filled by the farm. Bits: 1 Call Wall, 2 Put Wall, 4 Top GEX, 8 Call Wall 2, 16 Put Wall 2.")
 int   spyFlg   = input.int(0, "SPY Double flags", minval = 0, maxval = 31, group = gE, tooltip = "Filled by the farm. Bits: 1 Call Wall, 2 Put Wall, 4 Top GEX, 8 Call Wall 2, 16 Put Wall 2.")
 
-// ───────── Live ratio (regular session only, frozen when ETF is closed) ─────────
+// ───────── Live ratio (solo si Mode = "Live ratio") ─────────
+// La granja escribe "Fixed NQ levels": el precio de la línea es el input y no se mueve hasta el siguiente corte.
+// Sesión regular: si el ETF está cerrado, el precio llega en na y el ratio anterior se conserva.
 float qqqPx = request.security(ticker.new("NASDAQ", "QQQ", session.regular), timeframe.period, close, gaps = barmerge.gaps_on)
 float spyPx = request.security(ticker.new("AMEX", "SPY", session.regular), timeframe.period, close, gaps = barmerge.gaps_on)
 
@@ -125,8 +127,9 @@ halfWidth(float strikeStep, float ratio) =>
         hw := na(atrVal) ? fixedHW : atrVal * atrPct / 100.0
     hw
 
-float hwQ = halfWidth(qqqStep, qR)
-float hwS = halfWidth(spyStep, sR)
+// En Fixed el ancho de «Half strike spacing» usa el ratio del corte (NQ / QQQ, NQ / SPY), no el precio vivo.
+float hwQ = halfWidth(qqqStep, useLive ? qR : qqqRatioIn)
+float hwS = halfWidth(spyStep, useLive ? sR : spyRatioIn)
 
 // ───────── One label per strike ─────────
 // 0 is "no level", so it never counts as a tie. Pine has no bitwise operators.

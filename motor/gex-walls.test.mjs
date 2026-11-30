@@ -6,8 +6,8 @@ import vm from 'node:vm';
 import { instanteExpira } from './gex.mjs';
 import {
   GEX_WALLS_NOMBRE, HORAS_ET, CABECERAS, URLS, gammaBS, gexDe, contratos0dte, nivelesEtf, zeroGamma, aNq,
-  valoresInputs, turnoActual, diaDeMercado, expresionAplicar, crearGexWalls, lineaWalls,
-  proximoVencimiento, R, horasEntre, HORARIO, INPUTS, INPUTS_BASE,
+  valoresInputs, turnoActual, diaDeMercado, expresionAplicar, expresionPrecioNq, crearGexWalls, lineaWalls,
+  proximoVencimiento, R, horasEntre, HORARIO, INPUTS, INPUTS_BASE, INPUTS_NQ, preciosNqFijos,
 } from './gex-walls.mjs';
 
 // Horario, fácil de cambiar.
@@ -99,6 +99,25 @@ assert.equal(zeroGamma([{ tipo: 'C', strike: 100, oi: 10, iv: 0.2, T: 0.001 }], 
 assert.equal(aNq(650, 26302, 636.86), Math.round(650 * 26302 / 636.86 * 4) / 4);
 assert.equal(aNq(650, 26302, 636.86) % 0.25, 0);
 assert.equal(aNq(0, 26302, 636.86), null);
+// El mismo strike sale el mismo precio de NQ (el Pine compara con ==). Un dólar de strike no se aplasta al tick de 0.25.
+{
+  const qF = { spot: 650.62, call: 650, put: 650, top: 640, zeroGamma: 651.86, call2: 660, put2: 660 };
+  const sF = { spot: 728.32, call: 730, put: 727, top: 727, zeroGamma: 735.7, call2: 735, put2: 730 };
+  const f = preciosNqFijos(qF, sF, 26779);
+  assert.equal(f.nqQqqCall, f.nqQqqPut);
+  assert.equal(f.nqQqqCall, aNq(650, 26779, 650.62));
+  assert.equal(f.nqSpyPut, f.nqSpyTop);
+  assert.equal(f.nqSpyCall2, aNq(735, 26779, 728.32));
+  assert.equal(f.nqQqqCall2, aNq(660, 26779, 650.62));
+  assert.ok(Math.abs(f.nqQqqCall - f.nqQqqTop) >= 1);
+  assert.ok(Math.abs(aNq(650, 26779, 650.62) - aNq(651, 26779, 650.62)) >= 1);
+  assert.equal(f.nqRatioQqq, Math.round((26779 / 650.62) * 10000) / 10000);
+  assert.equal(f.nqRatioSpy, Math.round((26779 / 728.32) * 10000) / 10000);
+  assert.equal(JSON.parse(JSON.stringify(f)).nqQqqCall, f.nqQqqPut);
+  assert.equal(preciosNqFijos({ spot: 0 }, { spot: 0 }, 26779), null);
+  assert.equal(preciosNqFijos(qF, sF, 0), null);
+  assert.equal(preciosNqFijos({ spot: 100, call: null, put: null, top: null }, { spot: 100 }, 20000).nqQqqCall, 0);
+}
 assert.deepEqual(valoresInputs({ call: 650, put: 640, top: 640, zeroGamma: 643.6249 }, { call: 730, put: 700, top: 700, zeroGamma: null }),
   { qqqCall: 650, qqqPut: 640, qqqTop: 640, spyCall: 730, spyPut: 700, spyTop: 700, qqqZG: 643.62, spyZG: 0,
     qqqCall2: 0, qqqPut2: 0, spyCall2: 0, spyPut2: 0, qqqFlags: 0, spyFlags: 0 });
@@ -411,6 +430,12 @@ assert.match(server, /panelHasta > Date\.now\(\) \|\| colchon\.status\(\)\.state
 assert.match(server, /visible: \(\) =>/);
 assert.match(server, /GEX_WALLS_NOMBRE/);
 assert.match(server, /gexWalls\.prender\(\)/);
+assert.match(server, /precioNq:/);
+assert.match(server, /expresionPrecioNq\(\)/);
+assert.match(server, /alReemplazar/);
+assert.match(server, /olvidarAplicado\(\)/);
+assert.match(server, /r\.saltado !== 'ocupado'/);
+assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, studyId \}\)/);
 
 
 // ════════════════════════ Wall 2 (nivel secundario) y ⚡ (doble fuerza) ════════════════════════
@@ -460,7 +485,16 @@ assert.match(server, /gexWalls\.prender\(\)/);
   assert.doesNotMatch(pineTxt, /\t/);
   // El manifiesto sube de versión: con la misma versión el instalador no reinstala el Pine (plan «nada»).
   const man2 = JSON.parse(fs.readFileSync(new URL('./pine/manifest.json', import.meta.url), 'utf8'));
-  assert.ok(Number(man2.find(m => m.nombre === GEX_WALLS_NOMBRE).version) >= 3);
+  assert.ok(Number(man2.find(m => m.nombre === GEX_WALLS_NOMBRE).version) >= 4);
+  // El precio dibujado en Fixed no sigue el ratio vivo. La etiqueta sigue usando el strike del ETF.
+  assert.match(pineTxt, /halfWidth\(qqqStep, useLive \? qR : qqqRatioIn\)/);
+  assert.match(pineTxt, /halfWidth\(spyStep, useLive \? sR : spyRatioIn\)/);
+  assert.match(pineTxt, /float qCall = useLive \? qqqCW : fxQqqCW/);
+  assert.match(pineTxt, /float sCall = useLive \? spyCW : fxSpyCW/);
+  assert.match(pineTxt, /drawLabel\(lbQCW,\s+yQCW,\s+nQCW,\s+qqqCW,/);
+  assert.match(pineTxt, /drawLabel\(lbSCW,\s+ySCW,\s+nSCW,\s+spyCW,/);
+  assert.match(pineTxt, /drawLabel\(lbQCW2, yQCW2, nQCW2, qqqCW2,/);
+  assert.match(pineTxt, /drawLabel\(lbSPW2, ySPW2, nSPW2, spyPW2,/);
   // Empates del mismo ETF, un solo texto con +. El orden de los input.* no cambia (sigue en 54).
   assert.match(pineTxt, /sameLvl\(float a, float b\) =>\n\s+a > 0 and b > 0 and a == b/);
   assert.match(pineTxt, /w2txt\(bool onCall, bool onPut\) =>\n\s+onCall and onPut \? " \+ Call \+ Put Wall 2" : onCall \? " \+ Call Wall 2" : onPut \? " \+ Put Wall 2" : ""/);
@@ -663,6 +697,38 @@ assert.match(server, /gexWalls\.prender\(\)/);
     assert.equal((await correrTv(tv, { ...V14, qqqFlags: 0 })).ok, true);
     assert.equal(tv.ins.find(x => x.name === 'QQQ Double flags').value, 0); }
 
+  // El studyId nuevo gana aunque la instancia vieja (mismo nombre) siga primera. Si ese id ya no está, se usa el nombre.
+  {
+    const insDe = () => inputsNuevoPine.map(([t, nombre], i) => ({ id: 'in_' + i, name: nombre, type: t, value: nombre === 'Mode' ? 'Fixed NQ levels' : 0 }));
+    const viejoIns = insDe();
+    const nuevoIns = insDe();
+    const estudios = [
+      { id: '8x0fCt', name: GEX_WALLS_NOMBRE, ins: viejoIns },
+      { id: 'nuevoId', name: GEX_WALLS_NOMBRE, ins: nuevoIns },
+    ];
+    const st = (s) => ({
+      getInputValues: () => s.ins.map(x => ({ id: x.id, value: x.value })),
+      setInputValues: (a) => { for (const c of a) s.ins.find(x => x.id === c.id).value = c.value; },
+      isVisible: () => true,
+      getInputsInfo: () => s.ins.map(x => ({ id: x.id, name: x.name, type: x.type })),
+    });
+    const api = { activeChart: () => ({
+      getAllStudies: () => estudios.map(s => ({ id: s.id, name: s.name })),
+      getStudyById: (id) => { const s = estudios.find(x => x.id === id); return s ? st(s) : null; },
+      removeEntity() {},
+    }) };
+    const ctx = { window: { TradingViewApi: api }, setTimeout: (f) => f(), Promise, Object, Number, String, isFinite, Math };
+    const r = await vm.runInNewContext(expresionAplicar(V14, { studyId: 'nuevoId' }), ctx);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(r.studyId, 'nuevoId');
+    assert.equal(nuevoIns.find(x => x.name === 'QQQ Call Wall').value, 650);
+    assert.equal(viejoIns.find(x => x.name === 'QQQ Call Wall').value, 0, 'la instancia vieja no recibe los niveles');
+    const rNombre = await vm.runInNewContext(expresionAplicar(V14, { studyId: 'ya-no-esta' }), ctx);
+    assert.equal(rNombre.ok, true, JSON.stringify(rNombre));
+    assert.equal(rNombre.studyId, '8x0fCt');
+    assert.equal(viejoIns.find(x => x.name === 'QQQ Call Wall').value, 650);
+  }
+
   // ── Guardado viejo (sin claves de Wall 2): se rellena con 0 y no se pierden los 8 de siempre ──
   const dirViejo = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-viejo-'));
   const viejo = { turno: '2026-11-27 12:00', at: '2026-11-27T17:00:00Z', valores: { qqqCall: 650, qqqPut: 640, qqqTop: 640, spyCall: 730, spyPut: 700, spyTop: 700, qqqZG: 643.62, spyZG: 718.68 } };
@@ -688,5 +754,247 @@ assert.match(server, /gexWalls\.prender\(\)/);
 }
 
 assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'utf8'), /gex-walls/);
+
+// ════════════════════════ Muros fijos en cada corte de 30 min ════════════════════════
+// El precio de NQ se lee una vez. QQQ y SPY quedan en un número que no vuelve a seguir la vela.
+{
+  const qF = { spot: 650.62, call: 650, put: 650, top: 640, zeroGamma: 651.86, call2: 660, put2: 660, flags: 16, contratos: 10 };
+  const sF = { spot: 728.32, call: 730, put: 727, top: 727, zeroGamma: 735.7, call2: 735, put2: 730, flags: 1, contratos: 10 };
+  const fijos = preciosNqFijos(qF, sF, 26779);
+  const conNq = { ...valoresInputs(qF, sF), ...fijos };
+  assert.equal(conNq.qqqCall, 650);
+  assert.equal(conNq.spyCall2, 735);
+  assert.equal(conNq.nqQqqCall, conNq.nqQqqPut, 'Call y Put del mismo strike comparten el precio de NQ');
+  assert.equal(conNq.nqSpyPut, conNq.nqSpyTop);
+
+  const pineTxt = fs.readFileSync(new URL('./pine/gex-put-call-walls.pine', import.meta.url), 'utf8');
+  const leerInputs = (txt) => txt.split('\n').flatMap(l => {
+    const m = l.match(/input\.(float|bool|string|int|color|timeframe)\((.*)/); if (!m) return [];
+    const qs = [...m[2].matchAll(/"([^"]*)"/g)].map(x => x[1]);
+    return [[m[1], (m[1] === 'string' || m[1] === 'timeframe') ? qs[1] : qs[0]]];
+  });
+  const tipos = leerInputs(pineTxt);
+  assert.equal(tipos.length, 54, 'no se agregan inputs');
+  const tvFalso = (lista, { info = true } = {}) => {
+    const ins = lista.map(([t, nombre], i) => ({ id: 'in_' + i, name: nombre, type: t, value: nombre === 'Mode' ? 'Live ratio' : 0 }));
+    const st = {
+      getInputValues: () => ins.map(x => ({ id: x.id, value: x.value })),
+      setInputValues: (a) => { for (const c of a) ins.find(x => x.id === c.id).value = c.value; },
+      isVisible: () => true,
+    };
+    if (info) st.getInputsInfo = () => ins.filter(x => x.type !== 'color').map(x => ({ id: x.id, name: x.name, type: x.type }));
+    const chart = { getAllStudies: () => [{ id: 's1', name: GEX_WALLS_NOMBRE }], getStudyById: () => st };
+    return { ins, api: { activeChart: () => chart } };
+  };
+  const correrTv = (tv, valores) => vm.runInNewContext(expresionAplicar(valores), { window: { TradingViewApi: tv.api }, setTimeout: (f) => f(), Promise, Object, Number, String, isFinite, Math });
+  const val = (tv, n) => tv.ins.find(x => x.type !== 'color' && x.name === n).value;
+
+  // Pine actual: Mode fijo y los precios de NQ. El strike del ETF se sigue escribiendo (la etiqueta lo muestra entre paréntesis).
+  {
+    const tv = tvFalso(tipos);
+    const r = await correrTv(tv, conNq);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(val(tv, 'Mode'), 'Fixed NQ levels');
+    assert.equal(val(tv, 'QQQ Call Wall'), 650);
+    assert.equal(val(tv, 'QQQ Put Wall'), 650);
+    assert.equal(val(tv, 'SPY Put Wall'), 727);
+    assert.equal(val(tv, 'SPY Call Wall 2'), 735);
+    assert.equal(val(tv, 'QQQ Double flags'), 16);
+    assert.equal(val(tv, 'SPY Double flags'), 1);
+    assert.equal(val(tv, 'NQ: QQQ Call Wall'), conNq.nqQqqCall);
+    assert.equal(val(tv, 'NQ: QQQ Put Wall'), conNq.nqQqqPut);
+    assert.equal(val(tv, 'NQ: SPY Put Wall'), conNq.nqSpyPut);
+    assert.equal(val(tv, 'NQ: SPY Top GEX'), conNq.nqSpyTop);
+    assert.equal(val(tv, 'NQ: QQQ Call Wall 2'), conNq.nqQqqCall2);
+    assert.equal(val(tv, 'NQ: SPY Put Wall 2'), conNq.nqSpyPut2);
+    assert.equal(val(tv, 'NQ / QQQ'), conNq.nqRatioQqq);
+    assert.equal(val(tv, 'NQ / SPY'), conNq.nqRatioSpy);
+    assert.equal((await correrTv(tv, conNq)).cambio, false, 'el mismo corte no reescribe');
+  }
+  // Sin precios de NQ (guardado viejo): sigue en Live ratio y no toca los fijos.
+  {
+    const tv = tvFalso(tipos);
+    const r = await correrTv(tv, valoresInputs(qF, sF));
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(val(tv, 'Mode'), 'Live ratio');
+    assert.equal(val(tv, 'NQ: QQQ Call Wall'), 0);
+    assert.equal(val(tv, 'NQ: SPY Call Wall'), 0);
+    assert.equal(val(tv, 'NQ / QQQ'), 0);
+  }
+  // Pine viejo (42 inputs) y sin getInputsInfo: los 8 de NQ caen en in_9..in_16. Wall 2 no existe y no se inventa.
+  {
+    const viejo = tipos.slice(0, 42);
+    for (const info of [true, false]) {
+      const tv = tvFalso(viejo, { info });
+      const r = await correrTv(tv, conNq);
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.equal(val(tv, 'Mode'), 'Fixed NQ levels');
+      assert.equal(val(tv, 'NQ: QQQ Call Wall'), conNq.nqQqqCall);
+      assert.equal(val(tv, 'NQ: SPY Zero Gamma'), conNq.nqSpyZG);
+      assert.equal(val(tv, 'NQ / SPY'), conNq.nqRatioSpy);
+      assert.equal(val(tv, 'QQQ Call Wall'), 650);
+      assert.ok(tv.ins.every(x => x.id !== 'in_47'));
+    }
+  }
+  // getInputsInfo caído en el Pine nuevo: los respaldo in_9..in_18 e in_47..in_50 siguen clavando QQQ y SPY.
+  {
+    const tv = tvFalso(tipos, { info: false });
+    const r = await correrTv(tv, conNq);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(val(tv, 'Mode'), 'Fixed NQ levels');
+    assert.equal(tv.ins[9].value, conNq.nqQqqCall);
+    assert.equal(tv.ins[12].value, conNq.nqSpyCall);
+    assert.equal(tv.ins[47].value, conNq.nqQqqCall2);
+    assert.equal(tv.ins[50].value, conNq.nqSpyPut2);
+    assert.equal(val(tv, 'QQQ Call Wall'), 650);
+    assert.equal(val(tv, 'QQQ Double flags'), 0, 'sin el nombre, las banderas no se adivinan en un in_N');
+  }
+
+  // Precio del gráfico: NQ y MNQ sí; ES, QQQ o un precio vacío no.
+  const leerPx = (symbol, price, front) => vm.runInNewContext(expresionPrecioNq(), {
+    window: { TradingViewApi: { _activeChartWidgetWV: { value: () => ({ _chartWidget: { model: () => ({ mainSeries: () => ({
+      symbol: () => symbol,
+      symbolInfo: () => (front ? { front_contract: front } : null),
+      bars: () => ({ last: () => ({ value: [0, 0, 0, 0, price] }) }),
+    }) }) } }) } } },
+  });
+  assert.equal(leerPx('CME_MINI:NQ1!', 26779).price, 26779);
+  assert.equal(leerPx('CME_MINI:MNQ1!', 20150.25).price, 20150.25);
+  assert.equal(leerPx('CME_MINI:MNQ1!', 21000, 'MNQZ2026').ok, true);
+  assert.equal(leerPx('CME_MINI:ES1!', 7000).ok, false);
+  assert.equal(leerPx('NASDAQ:QQQ', 650).ok, false);
+  assert.equal(leerPx('AMEX:SPY', 728).ok, false);
+  assert.equal(leerPx('CME_MINI:NQ1!', 0).motivo, 'sin precio');
+  assert.equal(vm.runInNewContext(expresionPrecioNq(), { window: {} }).motivo, 'sin-tv');
+  const srcPx = expresionPrecioNq();
+  assert.doesNotMatch(srcPx, /placeOrder|closePosition|setSymbol|createShape|setInputValues/);
+  assert.doesNotMatch(expresionAplicar(conNq), /mainSeries|bars\(\)|placeOrder|closePosition|setSymbol|createShape/);
+
+  // 8:00 ET (pre-market): se congela con el futuro, que ya cotiza. En el mismo corte el precio vivo no se vuelve a leer.
+  const dirF = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-fijo-'));
+  let relojF = Date.parse('2026-11-27T13:00:00Z');
+  let px = 20000;
+  let falla = '';
+  let lecturas = 0;
+  const aplicadosF = [];
+  const gf = crearGexWalls({
+    dir: dirF,
+    ahora: () => relojF,
+    precioNq: async () => {
+      lecturas++;
+      if (falla) return { ok: false, motivo: falla };
+      return { ok: true, price: px, symbol: 'CME_MINI:MNQ1!' };
+    },
+    bajar: async (sym) => ({ json: sym === 'QQQ' ? json : zgJson, bytes: 10, ms: 7 }),
+    aplicar: async (v) => { aplicadosF.push(JSON.parse(JSON.stringify(v))); return { ok: true, cambio: true }; },
+  });
+  const r0 = await gf.correr();
+  assert.equal(r0.ok, true, JSON.stringify(r0));
+  assert.equal(lecturas, 1);
+  assert.equal(gf.estado().turno, '2026-11-27 08:00');
+  assert.equal(aplicadosF[0].qqqCall, 105);
+  assert.equal(aplicadosF[0].nqQqqCall, aNq(105, 20000, 100));
+  assert.equal(aplicadosF[0].nqQqqPut, aNq(95, 20000, 100));
+  assert.equal(aplicadosF[0].nqSpyCall, aNq(102, 20000, 100));
+  assert.equal(aplicadosF[0].nqSpyPut, aNq(98, 20000, 100));
+  assert.equal(aplicadosF[0].nqRatioQqq, 200);
+  assert.match(fs.readFileSync(path.join(dirF, 'gex.log'), 'utf8'), /NQ 20000 fijo/);
+  px = 20500;
+  assert.equal((await gf.correr()).nada, true);
+  assert.equal(lecturas, 1, 'en el mismo corte no se relee NQ aunque el precio se mueva');
+  assert.equal(aplicadosF.length, 1);
+  relojF += 2 * 60 * 1000;
+  assert.equal((await gf.correr()).ok, true);
+  assert.equal(lecturas, 1, 'verificar no vuelve a leer el precio');
+  assert.equal(aplicadosF.at(-1).nqQqqCall, aNq(105, 20000, 100));
+  // 8:30, mismo precio: se lee otra vez, el nivel no cambia.
+  relojF = Date.parse('2026-11-27T13:30:00Z');
+  px = 20000;
+  assert.equal((await gf.correr()).ok, true);
+  assert.equal(lecturas, 2);
+  assert.equal(gf.estado().turno, '2026-11-27 08:30');
+  assert.equal(aplicadosF.at(-1).nqQqqCall, aNq(105, 20000, 100));
+  assert.equal(aplicadosF.at(-1).nqSpyCall, aNq(102, 20000, 100));
+  // 9:00: el precio nuevo mueve el muro una sola vez.
+  relojF = Date.parse('2026-11-27T14:00:00Z');
+  px = 20150.25;
+  assert.equal((await gf.correr()).ok, true);
+  assert.equal(lecturas, 3);
+  assert.equal(aplicadosF.at(-1).nqQqqCall, aNq(105, 20150.25, 100));
+  assert.notEqual(aplicadosF.at(-1).nqQqqCall, aNq(105, 20000, 100));
+  assert.equal(aplicadosF.at(-1).nqQqqCall % 0.25, 0);
+  assert.match(fs.readFileSync(path.join(dirF, 'gex.log'), 'utf8'), /NQ 20150\.25 fijo/);
+  // El gráfico no es NQ: no se pisa el corte anterior y no se aplica un precio equivocado.
+  const nAplicados = aplicadosF.length;
+  relojF = Date.parse('2026-11-27T14:30:00Z');
+  falla = 'el gráfico no es NQ';
+  const mal = await gf.correr();
+  assert.match(mal.error, /no es NQ/);
+  assert.equal(gf.estado().turno, '2026-11-27 09:00');
+  assert.equal(aplicadosF.length, nAplicados);
+  relojF += 15000;
+  assert.equal((await gf.correr()).espera, true);
+  assert.equal(aplicadosF.length, nAplicados);
+  // Feriado: se vuelven a poner los precios guardados, sin leer NQ ni bajar CBOE.
+  let lecturasH = 0;
+  const aplicadosH = [];
+  const h = crearGexWalls({
+    dir: dirF,
+    ahora: () => Date.parse('2026-11-26T15:00:00Z'),
+    precioNq: async () => { lecturasH++; return { ok: true, price: 30000 }; },
+    bajar: async () => { throw new Error('no'); },
+    aplicar: async (v) => { aplicadosH.push(v); return { ok: true, cambio: true }; },
+  });
+  assert.equal((await h.correr()).ok, true);
+  assert.equal(lecturasH, 0);
+  assert.equal(aplicadosH[0].nqQqqCall, aNq(105, 20150.25, 100));
+  assert.equal(aplicadosH[0].nqSpyPut, aNq(98, 20150.25, 100));
+  assert.equal(aplicadosH[0].qqqCall, 105);
+  assert.match(fs.readFileSync(path.join(dirF, 'gex.log'), 'utf8'), /NQ 20150\.25 fijo/);
+}
+
+// Sin precio de NQ no se aplican niveles a medias ni se da por hecho el corte.
+{
+  const dirE = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-sin-nq-'));
+  let n = 0;
+  let aplicadosE = 0;
+  const ge = crearGexWalls({
+    dir: dirE,
+    ahora: () => Date.parse('2026-11-27T13:00:00Z'),
+    precioNq: async () => { n++; return { ok: false, motivo: 'sin-tv' }; },
+    bajar: async (sym) => ({ json: sym === 'QQQ' ? json : zgJson, bytes: 1, ms: 1 }),
+    aplicar: async () => { aplicadosE++; return { ok: true }; },
+  });
+  const e1 = await ge.correr();
+  assert.match(e1.error, /sin-tv/);
+  assert.equal(ge.estado().valores, null);
+  assert.equal(aplicadosE, 0);
+  assert.equal(n, 1);
+  assert.match(fs.readFileSync(path.join(dirE, 'gex.log'), 'utf8'), /precio NQ: sin-tv/);
+}
+
+// Tras recrear el estudio, olvidarAplicado vuelve a escribir los niveles ya, sin bajar CBOE otra vez.
+{
+  const dirR = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-reemplazo-'));
+  let bajos = 0;
+  const escritos = [];
+  const g = crearGexWalls({
+    dir: dirR,
+    ahora: () => Date.parse('2026-11-27T14:51:00Z'),
+    bajar: async (sym) => { bajos++; return { json: sym === 'QQQ' ? json : zgJson, bytes: 1, ms: 1 }; },
+    aplicar: async (v) => { escritos.push(v); return { ok: true, cambio: true, studyId: 'nuevoId' }; },
+  });
+  assert.equal((await g.correr()).ok, true);
+  assert.equal(bajos, 2);
+  assert.equal(escritos.length, 1);
+  assert.equal((await g.correr()).nada, true);
+  g.olvidarAplicado();
+  const ya = await g.correr();
+  assert.equal(ya.ok, true, JSON.stringify(ya));
+  assert.equal(bajos, 2, 'reaplica lo guardado sin volver a bajar');
+  assert.equal(escritos.length, 2);
+  assert.equal(escritos[1].qqqCall, escritos[0].qqqCall);
+  assert.equal((await g.correr()).nada, true);
+}
 
 console.log('gex-walls ok');

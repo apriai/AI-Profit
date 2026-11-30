@@ -35,6 +35,7 @@ function mundo(sumNew) {
     scheduled: 0,
     live: { style: { display: 'block' }, innerHTML: 'abierta', querySelector: () => null },
     liveRun: () => 'viva',
+    avisoResumen: '',
     setPhase(p) { g.phase = p; if (p === 'off' || p === 'summary') g.live.style.display = 'none'; },
     showSummary(m) { g.shown.push(m); g.setPhase('summary'); g.live.style.display = 'block'; },
     clearTimeout() {},
@@ -147,5 +148,45 @@ gref.resp = { fin, pnlFinalAprox: false, pnlFinalUSD: 0.5 };
 await gref.next();
 assert.equal(gref.shown.length, 1);
 assert.equal(gref.shown[0].pnlFinalUSD, 0.5);
+
+const inicioCierre = '2026-11-20T19:52:19.000Z';
+const otro = { direccion: 'COMPRA', fin: '2026-11-20T19:51:00.000Z', inicio: '2026-11-20T19:51:00.000Z', pnlFinalUSD: 217 };
+const plano = mundo(() => true);
+plano.J = async (url) => String(url).endsWith('/summary') ? otro : { state: 'done', summary: null, startedAt: inicioCierre, side: 'short', qty: 2, symbol: 'MNQ', reason: 'flat' };
+await plano.correr();
+assert.equal(plano.shown.length, 0, 'sin resumen de esta operación, todavía espera');
+assert.equal(plano.phase, 'running');
+assert.equal(plano.live.style.display, 'block');
+plano.Date = { now: () => plano.esperaResumen + 16000 };
+await plano.correr();
+assert.equal(plano.shown.length, 1);
+assert.equal(plano.shown[0].motivo, 'La posición se cerró');
+assert.equal(plano.shown[0].direccion, 'VENTA');
+assert.equal(plano.shown[0].tamano, '2 MNQ');
+assert.notEqual(plano.shown[0].pnlFinalUSD, 217);
+assert.equal(plano.phase, 'summary');
+assert.equal(plano.live.style.display, 'block', 'el resumen deja el panel a la vista');
+
+const mano = mundo(() => true);
+mano.J = async (url) => String(url).endsWith('/summary') ? null : { state: 'stopped', summary: { direccion: 'COMPRA', inicio: '2026-11-20T19:00:00.000Z', pnlFinalUSD: 9 }, startedAt: inicioCierre, reason: 'stop', side: 'long', qty: 1, symbol: 'MNQ' };
+await mano.correr();
+assert.equal(mano.shown.length, 0, 'un resumen de otra hora de inicio no cierra el panel');
+assert.equal(mano.phase, 'running');
+mano.Date = { now: () => mano.esperaResumen + 16000 };
+await mano.correr();
+assert.equal(mano.shown.length, 1);
+assert.equal(mano.shown[0].motivo, 'Detenido manualmente');
+assert.equal(mano.phase, 'summary');
+assert.equal(mano.live.style.display, 'block');
+
+const ya = mundo(() => true);
+ya.avisoResumen = 'La operación ya se cerró';
+ya.J = async (url) => String(url).endsWith('/summary') ? otro : { state: 'done', summary: null, startedAt: inicioCierre, side: 'long', reason: 'flat' };
+await ya.correr();
+assert.equal(ya.shown.length, 1, 'Agregar, con la operación ya cerrada, pasa al resumen sin esperar');
+assert.equal(ya.shown[0].motivo, 'La posición se cerró');
+assert.equal(ya.shown[0].aviso, 'La operación ya se cerró');
+assert.equal(ya.phase, 'summary');
+assert.equal(ya.live.style.display, 'block');
 
 console.log('panel-cierre ok');

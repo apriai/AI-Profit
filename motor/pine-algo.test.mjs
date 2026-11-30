@@ -180,7 +180,7 @@ assert.equal(mal.algos.every(a => a.estado === 'pendiente'), true);
 
 const dirYa = fs.mkdtempSync(path.join(os.tmpdir(), 'algo-ya-'));
 fs.writeFileSync(path.join(dirYa, 'algo-tv.json'), JSON.stringify({ algos: {
-  'Profito Algoritmo': { estado: 'instalado', version: '2', visible: true, studyId: 's1' },
+  'Profito Algoritmo': { estado: 'instalado', version: '2', visible: true, studyId: 's1', montado: '2' },
   'Smart Money Algo': { estado: 'instalado', version: '1', visible: false, studyId: idSms },
 } }));
 const vistosYa = [];
@@ -308,5 +308,180 @@ assert.ok(rutas.indexOf("'/api/algo-tv'") < rutas.indexOf("q.method === 'POST' |
 assert.match(server, /algoTv\.sincronizar/);
 assert.doesNotMatch(server.slice(server.indexOf('crearAlgoTv(')), /ocupado:/);
 assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'utf8'), /pine-algo|Profito Algoritmo|Ai Profit Camp Algo/);
+
+// Actualizar: la instancia ya montada se quita y se vuelve a insertar (save/next no cambia su revisión).
+{
+  function FormData() {}
+  FormData.prototype.append = function () {};
+  async function correrEnGrafico({ nombre, version, versionGuardada, forzar = false, estudios, quita = true }) {
+    const estado = estudios.map(s => ({ visible: true, inputs: [], ...s, inputs: (s.inputs || []).map(i => ({ ...i })) }));
+    const llamadas = [];
+    let n = 0;
+    const chart = {
+      getAllStudies: () => estado.map(s => ({ id: s.id, name: s.name })),
+      getStudyById: (id) => {
+        const s = estado.find(x => x.id === id);
+        if (!s) return null;
+        return {
+          isVisible: () => s.visible !== false,
+          setVisible: (v) => { llamadas.push(['visible', id, v]); s.visible = v; },
+          getInputValues: () => s.inputs.map(i => ({ ...i })),
+          setInputValues: (arr) => {
+            llamadas.push(['inputs', id, arr.map(i => i.id)]);
+            for (const it of arr) {
+              const actual = s.inputs.find(x => x.id === it.id);
+              if (actual) actual.value = it.value;
+            }
+          },
+        };
+      },
+      removeEntity: (id) => {
+        llamadas.push(['quitar', id]);
+        if (!quita) return;
+        const i = estado.findIndex(s => s.id === id);
+        if (i >= 0) estado.splice(i, 1);
+      },
+      _chartWidget: {
+        model: () => ({
+          createStudyInserter: (desc) => ({
+            insert: async (fn) => {
+              llamadas.push(['insert', desc]);
+              await fn({ inputs: {} });
+              const id = 'nuevo' + (++n);
+              estado.push({
+                id, name: nombre, visible: true,
+                inputs: [
+                  { id: 'in_0', value: 'Live ratio' }, { id: 'in_1', value: 0 }, { id: 'in_2', value: 'Solid' },
+                  { id: 'text', value: '' }, { id: 'pineId', value: desc.pineId }, { id: 'pineVersion', value: 'last' }, { id: 'pineFeatures', value: '{}' },
+                ],
+              });
+              return { id: () => id };
+            },
+          }),
+        }),
+      },
+    };
+    const fetch = async (url) => {
+      llamadas.push(['fetch', String(url)]);
+      if (String(url).includes('/list')) return { ok: true, json: async () => [{ scriptName: nombre, scriptIdPart: 'USER;abc123' }] };
+      if (String(url).includes('/save/')) return { ok: true, json: async () => ({ success: true, result: { metaInfo: { scriptIdPart: 'USER;abc123' } } }) };
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    const expr = exprAlgo({ source: 'indicator("' + nombre + '")\n', nombre, version, versionGuardada, studyIdGuardado: estudios[0] && estudios[0].id, forzarReemplazo: forzar });
+    const r = await vm.runInNewContext(expr, {
+      window: { TradingViewApi: { activeChart: () => chart } },
+      document: { querySelectorAll: () => [] },
+      fetch, FormData, setTimeout: (fn) => fn(),
+    });
+    return { r, estado, llamadas };
+  }
+  const viejosInputs = [
+    { id: 'in_0', value: 'Fixed NQ levels' }, { id: 'in_1', value: 650 }, { id: 'in_2', value: 'Dashed' },
+    { id: 'text', value: 'IL' }, { id: 'pineId', value: 'USER;abc123' }, { id: 'pineVersion', value: '2' }, { id: 'pineFeatures', value: '{"indicator":1}' },
+  ];
+  for (const nombre of ['Gex - Put/Call Walls', 'Profito Algoritmo', 'Session Levels (High/Lows)']) {
+    const oculto = nombre.startsWith('Gex');
+    const { r, estado, llamadas } = await correrEnGrafico({
+      nombre, version: '3', versionGuardada: '2',
+      estudios: [{ id: '8x0fCt', name: nombre, visible: !oculto, inputs: viejosInputs }],
+    });
+    assert.equal(r.ok, true, nombre + ' ' + JSON.stringify(r));
+    assert.equal(r.plan, 'actualizar', nombre);
+    assert.equal(r.reemplazado, true, nombre);
+    assert.equal(r.studyId, 'nuevo1', nombre);
+    assert.equal(r.visible, !oculto, nombre);
+    assert.equal(estado.length, 1, nombre + ' queda una sola copia');
+    assert.equal(estado[0].id, 'nuevo1', nombre);
+    assert.equal(estado.some(s => s.id === '8x0fCt'), false, nombre + ' quita la instancia vieja');
+    assert.equal(estado[0].visible, !oculto, nombre + ' conserva visible u oculto');
+    assert.equal(estado[0].inputs.find(i => i.id === 'in_1').value, 650, nombre + ' conserva in_1');
+    assert.equal(estado[0].inputs.find(i => i.id === 'in_2').value, 'Dashed', nombre);
+    assert.equal(estado[0].inputs.find(i => i.id === 'pineVersion').value, 'last', nombre + ' no reancla pineVersion');
+    assert.equal(estado[0].inputs.find(i => i.id === 'pineId').value, 'USER;abc123');
+    assert.equal(llamadas.some(c => c[0] === 'inputs' && c[2].some(id => id === 'pineVersion' || id === 'pineId' || id === 'text')), false, nombre);
+    const ins = llamadas.find(c => c[0] === 'insert');
+    assert.equal(JSON.stringify(ins[1]), JSON.stringify({ type: 'pine', pineId: 'USER;abc123', pineVersion: 'last' }));
+    assert.equal(llamadas.filter(c => c[0] === 'quitar').map(c => c[1]).includes('8x0fCt'), true);
+  }
+  const igual = await correrEnGrafico({
+    nombre: 'Gex - Put/Call Walls', version: '3', versionGuardada: '3',
+    estudios: [{ id: '8x0fCt', name: 'Gex - Put/Call Walls', inputs: viejosInputs }],
+  });
+  assert.equal(igual.r.plan, 'nada');
+  assert.equal(igual.r.reemplazado, undefined);
+  assert.equal(igual.r.studyId, '8x0fCt');
+  assert.equal(igual.llamadas.some(c => c[0] === 'quitar' || c[0] === 'insert' || c[0] === 'fetch'), false, 'la misma versión montada no se toca');
+  const forzado = await correrEnGrafico({
+    nombre: 'Gex - Put/Call Walls', version: '3', versionGuardada: '3', forzar: true,
+    estudios: [{ id: '8x0fCt', name: 'Gex - Put/Call Walls', visible: false, inputs: viejosInputs }],
+  });
+  assert.equal(forzado.r.reemplazado, true);
+  assert.equal(forzado.r.studyId, 'nuevo1');
+  assert.equal(forzado.r.visible, false);
+  assert.equal(forzado.estado.filter(s => s.name === 'Gex - Put/Call Walls').length, 1);
+  const dos = await correrEnGrafico({
+    nombre: 'Session Levels (High/Lows)', version: '2', versionGuardada: '1',
+    estudios: [
+      { id: 'a', name: 'Session Levels (High/Lows)', inputs: viejosInputs },
+      { id: 'b', name: 'Session Levels (High/Lows)', inputs: viejosInputs },
+    ],
+  });
+  assert.equal(dos.r.ok, true, JSON.stringify(dos.r));
+  assert.equal(dos.estado.length, 1);
+  assert.equal(dos.estado[0].id, 'nuevo1');
+  assert.equal(dos.llamadas.filter(c => c[0] === 'insert').length, 1, 'no duplica');
+  const pegado = await correrEnGrafico({
+    nombre: 'Profito Algoritmo', version: '3', versionGuardada: '2', quita: false,
+    estudios: [{ id: '8x0fCt', name: 'Profito Algoritmo', inputs: viejosInputs }],
+  });
+  assert.equal(pegado.r.ok, false);
+  assert.match(pegado.r.motivo, /no pude quitar/);
+  assert.equal(pegado.llamadas.some(c => c[0] === 'insert'), false, 'si no sale la vieja, no se agrega otra');
+  assert.equal(pegado.estado.length, 1);
+  const muestra = exprAlgo({ source: 'x', nombre: 'Gex - Put/Call Walls', version: '3', versionGuardada: '2', forzarReemplazo: true });
+  assert.match(muestra, /poner\(guardado\|\|id\)/);
+  assert.match(muestra, /in_\\d\+/);
+  assert.doesNotMatch(muestra, /placeOrder|modifyOrder|closePosition|cancelOrder|activeBroker/);
+}
+
+// El registro ya dice v3, pero la instancia del gráfico nunca se volvió a insertar: se repone una vez.
+{
+  const dirStuck = fs.mkdtempSync(path.join(os.tmpdir(), 'algo-montado-'));
+  fs.writeFileSync(path.join(dirStuck, 'algo-tv.json'), JSON.stringify({ algos: {
+    'Gex - Put/Call Walls': { estado: 'instalado', version: '3', visible: false, studyId: '8x0fCt' },
+    'Profito Algoritmo': { estado: 'instalado', version: '2', visible: true, studyId: 'p1', montado: '2' },
+    'Session Levels (High/Lows)': { estado: 'instalado', version: '1', visible: true, studyId: 'sl1', montado: '1' },
+  } }));
+  const avisos = [];
+  const codigos = [];
+  const stuck = crearAlgoTv({
+    dir: dirStuck,
+    pineDir: PINE_DIR,
+    alReemplazar: async (info) => { avisos.push(info); },
+    evaluar: async (codigo) => {
+      codigos.push(codigo);
+      if (codigo.includes('"mirar":true')) {
+        if (codigo.includes('"nombre":"Gex - Put/Call Walls"')) return { ok: true, mirar: true, enGrafico: 1, visible: false, studyId: '8x0fCt', viejos: 0 };
+        if (codigo.includes('Session Levels')) return { ok: true, mirar: true, enGrafico: 1, visible: true, studyId: 'sl1', viejos: 0 };
+        return { ok: true, mirar: true, enGrafico: 1, visible: true, studyId: 'p1', viejos: 0 };
+      }
+      assert.equal(codigo.includes('"forzar":true'), true);
+      assert.equal(codigo.includes('"nombre":"Gex - Put/Call Walls"'), true);
+      assert.equal(codigo.includes('"versionGuardada":"3"'), true);
+      return { ok: true, estado: 'instalado', version: '3', visible: false, studyId: 'Nw9', scriptId: 'USER;gx', plan: 'actualizar', reemplazado: true };
+    },
+  });
+  const primero = await stuck.intentar();
+  assert.equal(primero.algos.find(a => a.nombre === 'Gex - Put/Call Walls').estado, 'instalado');
+  assert.deepEqual(avisos, [{ nombre: 'Gex - Put/Call Walls', studyId: 'Nw9', visible: false }]);
+  const disco = JSON.parse(fs.readFileSync(path.join(dirStuck, 'algo-tv.json'), 'utf8'));
+  assert.equal(disco.algos['Gex - Put/Call Walls'].montado, '4');
+  assert.equal(disco.algos['Gex - Put/Call Walls'].studyId, 'Nw9');
+  assert.equal(disco.algos['Profito Algoritmo'].studyId, 'p1');
+  const antes = codigos.length;
+  await stuck.intentar();
+  assert.equal(avisos.length, 1, 'la segunda vuelta no vuelve a quitar el estudio');
+  assert.equal(codigos.slice(antes).some(c => c.includes('pine-facade') || c.includes('"forzar":true')), false);
+}
 
 console.log('pine-algo ok');

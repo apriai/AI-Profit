@@ -10,6 +10,21 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.2] — 2026-11-30
+### Corregido
+- **«Gex - Put/Call Walls» ya no se mueve con el precio de NQ.** En cada corte del GEX (cada 30 minutos, de 8:00 a 16:00 ET) la granja lee una vez el precio del gráfico (NQ o MNQ) y el spot de QQQ y de SPY que trajo CBOE, pasa los strikes a un precio fijo de NQ y lo escribe en «Fixed NQ levels». Hasta el corte siguiente las líneas y las zonas se quedan quietas. Si SPY llega tarde o NQ y SPY se separan, el muro ya no persigue a la vela. QQQ y SPY se fijan los dos.
+- La etiqueta sigue mostrando el strike del ETF entre paréntesis, como `(650)` o `(735)`. Si Call y Put caen en el mismo strike, siguen en el mismo precio de NQ: el «+» y el ⚡ no cambian.
+- Desde las 8:00, antes de que abra el ETF, se usa el precio del futuro (ya cotiza) y el spot de CBOE. No depende de que la sesión regular de QQQ o SPY tenga dato en el Pine.
+- **Actualizar un indicador Pine que ya está en el gráfico.** Guardar el script (`save/next`) crea una revisión nueva, pero la instancia montada (por ejemplo «Gex - Put/Call Walls», `studyId` viejo) sigue con la revisión anterior aunque se recargue TradingView. Cuando toca actualizar, la granja quita esa instancia y la vuelve a insertar con la última revisión. Queda una sola copia. Si estaba oculto, sigue oculto. Los inputs del usuario (`in_N`) se vuelven a poner; `pineId`, `pineVersion`, `text` y `pineFeatures` no se escriben.
+- Si el registro ya decía que esa versión estaba instalada, pero la instancia del gráfico no se había vuelto a insertar, se repone una sola vez. Después no se vuelve a quitar en cada vuelta.
+- **«Gex - Put/Call Walls».** En cuanto queda el estudio nuevo, se reescriben los niveles guardados en ese `studyId`. Si ese id todavía no está, se busca por nombre.
+- **El panel del trade en vivo no se cierra si se intenta abrir otra operación.** Si el servidor responde «Ya hay una operación en curso», `#prLive` sigue abierto, el sondeo sigue y solo aparece un aviso breve. Antes ese error pasaba a «Bloqueado» y a los 6 segundos ocultaba el panel aunque el trade siguiera.
+- **Al pasar a hecho o detenido se ve el resumen.** Si el detalle tarda o no coincide la hora de inicio, el panel muestra «La posición se cerró» o «Detenido manualmente» en lugar de ocultarse.
+- **Agregar/Promediar al cierre.** Si la posición acaba de cerrarse, el aviso dice «La operación ya se cerró» y el panel pasa al resumen.
+- En ese flujo, los textos que decían «prueba» dicen «operación».
+### Notas
+- No se agregan inputs ni se cambia su orden. «Live ratio» sigue en el Pine por si se elige a mano; la granja deja el estudio en «Fixed NQ levels». El ancho «Half strike spacing» usa el ratio de ese corte. «Fixed points» (±20, el de siempre) no cambia. El Pine de «Gex - Put/Call Walls» pasa a la versión 4 del manifiesto para que el gráfico lo actualice. La primera vez después de esta versión, cada indicador que ya estaba en el gráfico se quita y se vuelve a poner una vez para que corra el Pine guardado. No cambia la barra del Profito hacia el SL y el TP. No se agrega un aviso de stop. No cambia las órdenes.
+
 ## [0.13.1] — 2026-11-30
 ### Corregido
 - **«Gex - Put/Call Walls»: los empates se leen en la etiqueta.** Si Call Wall y Put Wall caen en el mismo nivel, queda una sola etiqueta: «NQ Call + Put Wall», o «NQ Call + Put Wall + Top GEX» si también coincide Top GEX. Igual con SPY («SPY Call + Put Wall» / «SPY Call + Put Wall + Top GEX»). Se ocultan la etiqueta, la zona y la línea de Put Wall para que no se monten. Vale en «Live ratio» y en «Fixed NQ levels».
