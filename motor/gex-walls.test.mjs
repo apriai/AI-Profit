@@ -432,6 +432,10 @@ assert.match(server, /GEX_WALLS_NOMBRE/);
 assert.match(server, /gexWalls\.prender\(\)/);
 assert.match(server, /precioNq:/);
 assert.match(server, /expresionPrecioNq\(\)/);
+assert.match(server, /alReemplazar/);
+assert.match(server, /olvidarAplicado\(\)/);
+assert.match(server, /r\.saltado !== 'ocupado'/);
+assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, studyId \}\)/);
 
 
 // ════════════════════════ Wall 2 (nivel secundario) y ⚡ (doble fuerza) ════════════════════════
@@ -693,6 +697,38 @@ assert.match(server, /expresionPrecioNq\(\)/);
     assert.equal((await correrTv(tv, { ...V14, qqqFlags: 0 })).ok, true);
     assert.equal(tv.ins.find(x => x.name === 'QQQ Double flags').value, 0); }
 
+  // El studyId nuevo gana aunque la instancia vieja (mismo nombre) siga primera. Si ese id ya no está, se usa el nombre.
+  {
+    const insDe = () => inputsNuevoPine.map(([t, nombre], i) => ({ id: 'in_' + i, name: nombre, type: t, value: nombre === 'Mode' ? 'Fixed NQ levels' : 0 }));
+    const viejoIns = insDe();
+    const nuevoIns = insDe();
+    const estudios = [
+      { id: '8x0fCt', name: GEX_WALLS_NOMBRE, ins: viejoIns },
+      { id: 'nuevoId', name: GEX_WALLS_NOMBRE, ins: nuevoIns },
+    ];
+    const st = (s) => ({
+      getInputValues: () => s.ins.map(x => ({ id: x.id, value: x.value })),
+      setInputValues: (a) => { for (const c of a) s.ins.find(x => x.id === c.id).value = c.value; },
+      isVisible: () => true,
+      getInputsInfo: () => s.ins.map(x => ({ id: x.id, name: x.name, type: x.type })),
+    });
+    const api = { activeChart: () => ({
+      getAllStudies: () => estudios.map(s => ({ id: s.id, name: s.name })),
+      getStudyById: (id) => { const s = estudios.find(x => x.id === id); return s ? st(s) : null; },
+      removeEntity() {},
+    }) };
+    const ctx = { window: { TradingViewApi: api }, setTimeout: (f) => f(), Promise, Object, Number, String, isFinite, Math };
+    const r = await vm.runInNewContext(expresionAplicar(V14, { studyId: 'nuevoId' }), ctx);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(r.studyId, 'nuevoId');
+    assert.equal(nuevoIns.find(x => x.name === 'QQQ Call Wall').value, 650);
+    assert.equal(viejoIns.find(x => x.name === 'QQQ Call Wall').value, 0, 'la instancia vieja no recibe los niveles');
+    const rNombre = await vm.runInNewContext(expresionAplicar(V14, { studyId: 'ya-no-esta' }), ctx);
+    assert.equal(rNombre.ok, true, JSON.stringify(rNombre));
+    assert.equal(rNombre.studyId, '8x0fCt');
+    assert.equal(viejoIns.find(x => x.name === 'QQQ Call Wall').value, 650);
+  }
+
   // ── Guardado viejo (sin claves de Wall 2): se rellena con 0 y no se pierden los 8 de siempre ──
   const dirViejo = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-viejo-'));
   const viejo = { turno: '2026-11-27 12:00', at: '2026-11-27T17:00:00Z', valores: { qqqCall: 650, qqqPut: 640, qqqTop: 640, spyCall: 730, spyPut: 700, spyTop: 700, qqqZG: 643.62, spyZG: 718.68 } };
@@ -935,6 +971,30 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
   assert.equal(aplicadosE, 0);
   assert.equal(n, 1);
   assert.match(fs.readFileSync(path.join(dirE, 'gex.log'), 'utf8'), /precio NQ: sin-tv/);
+}
+
+// Tras recrear el estudio, olvidarAplicado vuelve a escribir los niveles ya, sin bajar CBOE otra vez.
+{
+  const dirR = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-reemplazo-'));
+  let bajos = 0;
+  const escritos = [];
+  const g = crearGexWalls({
+    dir: dirR,
+    ahora: () => Date.parse('2026-11-27T14:51:00Z'),
+    bajar: async (sym) => { bajos++; return { json: sym === 'QQQ' ? json : zgJson, bytes: 1, ms: 1 }; },
+    aplicar: async (v) => { escritos.push(v); return { ok: true, cambio: true, studyId: 'nuevoId' }; },
+  });
+  assert.equal((await g.correr()).ok, true);
+  assert.equal(bajos, 2);
+  assert.equal(escritos.length, 1);
+  assert.equal((await g.correr()).nada, true);
+  g.olvidarAplicado();
+  const ya = await g.correr();
+  assert.equal(ya.ok, true, JSON.stringify(ya));
+  assert.equal(bajos, 2, 'reaplica lo guardado sin volver a bajar');
+  assert.equal(escritos.length, 2);
+  assert.equal(escritos[1].qqqCall, escritos[0].qqqCall);
+  assert.equal((await g.correr()).nada, true);
 }
 
 console.log('gex-walls ok');

@@ -400,11 +400,23 @@ setInterval(guardarHist, 3 * 60 * 1000);
 setTimeout(guardarHist, 15000);
 
 let reinstalarAlgo = () => {};
+let gexWalls = null;
 let algoTv = { estado: () => ({ conectado: false, algos: [], texto: '', senal: { seq: 0, barra: null, lado: null } }), intentar: async () => algoTv.estado(), sincronizar: async () => algoTv.estado(), fijar: async () => ({ ok: false, ...algoTv.estado() }), oirSenal: async () => algoTv.estado(), lecturaProfito: () => null, anotarAjuste: () => {} };
 try {
   algoTv = crearAlgoTv({
     dir: DIR,
     log: (...a) => console.log(...a),
+    // Al quitar la instancia vieja y volver a insertar el Pine, los niveles del GEX se escriben ya en el studyId nuevo.
+    alReemplazar: async (info) => {
+      if (!gexWalls || !info || String(info.nombre) !== GEX_WALLS_NOMBRE) return;
+      console.log('gex-walls: estudio nuevo', info.studyId || '', 'reaplico niveles');
+      for (let i = 0; i < 8; i++) {
+        gexWalls.olvidarAplicado();
+        const r = await gexWalls.correr();
+        if (!r || r.saltado !== 'ocupado') return;
+        await sleep(250);
+      }
+    },
     evaluar: async (expr) => {
       const E = await cdpEvaluator(9222);
       try { return await Promise.race([E.evaluate(expr), sleep(20000).then(() => { throw new Error('algo: tiempo agotado'); })]); }
@@ -442,7 +454,6 @@ try {
 // «Gex - Put/Call Walls»: calcula los niveles 0DTE a las horas de gex-walls.mjs, los pasa a un precio fijo de NQ
 // y los escribe en el estudio. Hasta el corte siguiente no se mueven con la vela.
 // Con el panel de operar o un trade abierto no calcula ni aplica; lo pendiente corre al cerrarse.
-let gexWalls = null;
 try {
   gexWalls = crearGexWalls({
     dir: DIR,
@@ -458,7 +469,12 @@ try {
     alQuitar: () => { console.log('gex-walls: estudio dañado quitado; se reinstala'); reinstalarAlgo(); },
     aplicar: async (valores, op = {}) => {
       const E = await cdpEvaluator(9222);
-      try { return await Promise.race([E.evaluate(expresionAplicar(valores, { reparar: !!op.reparar })), sleep(20000).then(() => { throw new Error('tiempo agotado'); })]); }
+      let studyId = '';
+      try {
+        const a = (algoTv.estado().algos || []).find(x => String(x.nombre) === GEX_WALLS_NOMBRE);
+        studyId = (a && a.studyId) || '';
+      } catch { /* sin estado: se busca por nombre */ }
+      try { return await Promise.race([E.evaluate(expresionAplicar(valores, { reparar: !!op.reparar, studyId })), sleep(20000).then(() => { throw new Error('tiempo agotado'); })]); }
       finally { try { E.close(); } catch {} }
     },
     // Una lectura del gráfico por corte (NQ o MNQ). Con eso los muros quedan fijos hasta el siguiente.
