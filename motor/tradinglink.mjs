@@ -477,7 +477,7 @@ try {
       try { return await Promise.race([E.evaluate(expresionAplicar(valores, { reparar: !!op.reparar, studyId })), sleep(20000).then(() => { throw new Error('tiempo agotado'); })]); }
       finally { try { E.close(); } catch {} }
     },
-    // Una lectura del gráfico por corte (NQ o MNQ). Con eso los muros quedan fijos hasta el siguiente.
+    // Una lectura del gráfico por corte (NQ o MNQ). gex-walls la empareja con QQQ y SPY del mismo instante.
     precioNq: async () => {
       const E = await cdpEvaluator(9222);
       try { return await Promise.race([E.evaluate(expresionPrecioNq()), sleep(8000).then(() => { throw new Error('tiempo agotado'); })]); }

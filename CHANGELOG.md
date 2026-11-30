@@ -10,6 +10,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.3] — 2026-11-30
+### Corregido
+- **«Gex - Put/Call Walls» ya no salta 70–90 puntos cuando el NQ vivo se mueve y el spot de CBOE sigue atrasado.** El JSON de CBOE trae `current_price` con unos 15 minutos de retraso (el `timestamp` de arriba es la hora en que publican el archivo, no la del precio; la hora del print es `last_trade_time`). El ratio NQ/QQQ y NQ/SPY ya no divide el cierre vivo del gráfico entre ese spot. Usa precios del mismo instante: QQQ y SPY en vivo (Yahoo `v8/finance/chart`, `regularMarketPrice` o el pre/post si es más fresco) si esa hora está a menos de 2 minutos del NQ del gráfico; si no, las velas de 1 minuto de NQ=F y del ETF en el mismo minuto; si no, el spot de CBOE con la vela de NQ de `last_trade_time`; si nada de eso está fresco, el ratio anterior. Un strike que no cambió se queda en el mismo precio de NQ.
+- **`gex.log` anota el ratio.** En cada corte queda la fuente (`vivo`, `yahoo`, `cboe+nq` o `anterior`), el precio y la hora de NQ, de QQQ y de SPY, y el ratio que salió.
+### Notas
+- «Fixed NQ levels» sigue igual: los muros no se mueven con la vela entre cortes de 30 minutos. La etiqueta del strike (`(655)`, `(730)`), el «+» y el ⚡ no cambian. No se agregan inputs. No cambia las órdenes.
+
 ## [0.13.2] — 2026-11-30
 ### Corregido
 - **«Gex - Put/Call Walls» ya no se mueve con el precio de NQ.** En cada corte del GEX (cada 30 minutos, de 8:00 a 16:00 ET) la granja lee una vez el precio del gráfico (NQ o MNQ) y el spot de QQQ y de SPY que trajo CBOE, pasa los strikes a un precio fijo de NQ y lo escribe en «Fixed NQ levels». Hasta el corte siguiente las líneas y las zonas se quedan quietas. Si SPY llega tarde o NQ y SPY se separan, el muro ya no persigue a la vela. QQQ y SPY se fijan los dos.
