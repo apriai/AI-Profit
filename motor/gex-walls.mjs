@@ -294,9 +294,14 @@ export function expresionAplicar(valores, { nombre = GEX_WALLS_NOMBRE, studyId =
     var c=null; try{ c=api.activeChart(); }catch(e){} if(!c) return {ok:false,motivo:'sin-tv'};
     function buscar(){
       var lista=[]; try{ lista=c.getAllStudies()||[]; }catch(e){}
-      for(var i=0;i<lista.length;i++){ var s=lista[i]||{}; var n=String(s.name||s.title||s.description||'').trim().toLowerCase();
-        if((J.studyId && String(s.id)===J.studyId) || n===J.nombre.toLowerCase()) return String(s.id); }
-      return '';
+      var porNombre='';
+      for(var i=0;i<lista.length;i++){
+        var s=lista[i]||{};
+        var n=String(s.name||s.title||s.description||'').trim().toLowerCase();
+        if(J.studyId && String(s.id)===J.studyId) return String(s.id);
+        if(!porNombre && n===J.nombre.toLowerCase()) porNombre=String(s.id);
+      }
+      return porNombre;
     }
     function lee(st){ try{ if(st&&typeof st.isVisible==='function') return st.isVisible()!==false; }catch(e){} return null; }
     // TradingView puede devolver los decimales un poco distintos (float32): se compara con tolerancia de medio centavo.

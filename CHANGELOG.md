@@ -10,6 +10,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.2] — 2026-11-30
+### Corregido
+- **Actualizar un indicador Pine que ya está en el gráfico.** Guardar el script (`save/next`) crea una revisión nueva, pero la instancia montada (por ejemplo «Gex - Put/Call Walls», `studyId` viejo) sigue con la revisión anterior aunque se recargue TradingView. Cuando toca actualizar, la granja quita esa instancia y la vuelve a insertar con la última revisión. Queda una sola copia. Si estaba oculto, sigue oculto. Los inputs del usuario (`in_N`) se vuelven a poner; `pineId`, `pineVersion`, `text` y `pineFeatures` no se escriben.
+- Si el registro ya decía que esa versión estaba instalada, pero la instancia del gráfico no se había vuelto a insertar, se repone una sola vez. Después no se vuelve a quitar en cada vuelta.
+- **«Gex - Put/Call Walls».** En cuanto queda el estudio nuevo, se reescriben los niveles guardados en ese `studyId`. Si ese id todavía no está, se busca por nombre.
+### Notas
+- No cambia las órdenes. La primera vez después de esta versión, cada indicador que ya estaba en el gráfico se quita y se vuelve a poner una vez para que corra el Pine guardado.
+
 ## [0.13.1] — 2026-11-30
 ### Corregido
 - **«Gex - Put/Call Walls»: los empates se leen en la etiqueta.** Si Call Wall y Put Wall caen en el mismo nivel, queda una sola etiqueta: «NQ Call + Put Wall», o «NQ Call + Put Wall + Top GEX» si también coincide Top GEX. Igual con SPY («SPY Call + Put Wall» / «SPY Call + Put Wall + Top GEX»). Se ocultan la etiqueta, la zona y la línea de Put Wall para que no se monten. Vale en «Live ratio» y en «Fixed NQ levels».
