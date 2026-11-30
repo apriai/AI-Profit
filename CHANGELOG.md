@@ -10,6 +10,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.4] — 2026-11-30
+### Cambiado
+- **La pastilla del GEX usa SPY 0DTE.** El signo y el color («GEX + · SPY 0DTE» o «GEX − · SPY 0DTE») salen del GEX neto de SPY con los contratos del mismo vencimiento que las líneas del gráfico: el de hoy y, si hoy no hay 0DTE, el siguiente. La pastilla no cambia de tamaño, de lugar ni de color.
+- **El globo muestra tres signos.** SPY 0DTE, QQQ 0DTE y GEX Total (QQQ con todos los vencimientos, el cálculo de antes). Cada uno lleva su signo. Si el vencimiento no es el de hoy, se ve la fecha corta («sig. 26 nov»). Siguen la hora del signo y la de los muros.
+- **`gex.log` anota los tres.** SPY 0DTE, QQQ 0DTE y QQQ Total, con el vencimiento usado (`0DTE` o `siguiente`), la hora del precio (`last_trade_time`) y la de publicación (`timestamp`) de CBOE.
+- **«Fixed: ± points» arranca en 9.** El valor por defecto del input pasa de 20 a 9. El Pine de «Gex - Put/Call Walls» sube a la versión 5 del manifiesto para que el gráfico tome el script nuevo. Un estudio que ya estaba guarda el número que tenía; uno nuevo sale en ±9.
+### Notas
+- No se toca la barra de la mascota. No hay avisos nuevos. No cambia las órdenes.
+
 ## [0.13.3] — 2026-11-30
 ### Corregido
 - **«Gex - Put/Call Walls» ya no salta 70–90 puntos cuando el NQ vivo se mueve y el spot de CBOE sigue atrasado.** El JSON de CBOE trae `current_price` con unos 15 minutos de retraso (el `timestamp` de arriba es la hora en que publican el archivo, no la del precio; la hora del print es `last_trade_time`). El ratio NQ/QQQ y NQ/SPY ya no divide el cierre vivo del gráfico entre ese spot. Usa precios del mismo instante: QQQ y SPY en vivo (Yahoo `v8/finance/chart`, `regularMarketPrice` o el pre/post si es más fresco) si esa hora está a menos de 2 minutos del NQ del gráfico; si no, las velas de 1 minuto de NQ=F y del ETF en el mismo minuto; si no, el spot de CBOE con la vela de NQ de `last_trade_time`; si nada de eso está fresco, el ratio anterior. Un strike que no cambió se queda en el mismo precio de NQ.
