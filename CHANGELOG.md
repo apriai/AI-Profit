@@ -13,6 +13,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 ## [0.13.0] — 2026-11-30
 ### Agregado
 - **Hora del dato en la pastilla del GEX.** Al pasar el cursor (o el foco) sobre «GEX + · Día de rango» o «GEX − · Día de expansión», el globo muestra en letra pequeña cuándo se actualizó el signo (`at`) y cuándo los muros (`walls.at`). Si es de hoy dice «hoy 12:39 p. m.»; si no, «26 nov, 12:39 p. m.». Sin dato dice «sin dato».
+- El globo dice «Gamma neta positiva: el día tiende a quedarse en rango.» y «Gamma neta negativa: el día tiende a expandirse.»
 ### Notas
 - La pastilla no cambia de color, forma ni tamaño. El globo sigue en violeta (`#1a1230`) y queda a 240 px para que la hora quepa en una línea. No se toca la barra de la mascota ni las órdenes.
 
