@@ -93,6 +93,7 @@ int   qqqTopSign  = input.int(0, "QQQ Top GEX sign", minval = -1, maxval = 1, gr
 int   qqqTop2Sign = input.int(0, "QQQ Top GEX 2 sign", minval = -1, maxval = 1, group = gE, tooltip = "Filled by the farm. 0 = hidden or unknown, so the label has no sign.")
 int   spyTopSign  = input.int(0, "SPY Top GEX sign", minval = -1, maxval = 1, group = gE, tooltip = "Filled by the farm from call GEX + put GEX at the Top strike. 1 shows (+), -1 shows (−), 0 shows nothing.")
 int   spyTop2Sign = input.int(0, "SPY Top GEX 2 sign", minval = -1, maxval = 1, group = gE, tooltip = "Filled by the farm. 0 = hidden or unknown, so the label has no sign.")
+bool  showFire   = input.bool(true, "Show 🔥 when main levels share a strike", group = gE, tooltip = "On when two or more of Call Wall, Put Wall and Top GEX of the same ETF share one line. Wall 2 and Top GEX 2 still use ⚡ only. Both can show. Top GEX 2 alone has no emoji.")
 
 // ───────── Live ratio (solo si Mode = "Live ratio") ─────────
 // La granja escribe "Fixed NQ levels": el precio de la línea es el input y no se mueve hasta el siguiente corte.
@@ -166,6 +167,10 @@ signo(int s) =>
 t2txt(bool on, int s) =>
     on ? " + Top GEX 2" + signo(s) : ""
 
+// 🔥 only for primary levels that share a strike. A "2" level never lights it.
+fuego(bool on) =>
+    on ? " 🔥" : ""
+
 // Active mode's prices. Live compares ETF strikes; Fixed compares the NQ levels.
 float qCall = useLive ? qqqCW : fxQqqCW
 float qPut  = useLive ? qqqPW : fxQqqPW
@@ -215,6 +220,13 @@ bool showQPW  = not qCW_PW
 bool showSPW  = not sCW_PW
 bool showQTop = not (qCW_Top or qPW_Top)
 bool showSTop = not (sCW_Top or sPW_Top)
+// Call is always on its line. Put joins it when they tie. Top joins the line that draws it.
+int  qOnCW   = 1 + (qCW_PW ? 1 : 0) + (qCW_Top ? 1 : 0)
+int  sOnCW   = 1 + (sCW_PW ? 1 : 0) + (sCW_Top ? 1 : 0)
+bool qFireCW = showFire and qOnCW >= 2
+bool qFirePW = showFire and qPW_Top
+bool sFireCW = showFire and sOnCW >= 2
+bool sFirePW = showFire and sPW_Top
 
 // Top GEX 2 uses the same Fixed ± points zone (default 9) as the other lines, drawn at half width.
 // It is never hidden just because it sits near Top GEX 1: that is a different strike, so no ⚡ between them.
@@ -242,11 +254,11 @@ bool  sT2onP2 = sT2_P2 and not sT2_CW and not sT2_PW and showSPW2 and not sT2onC
 bool  showQTop2 = qT2ok and not qT2_CW and not qT2_PW and not qT2_C2 and not qT2_P2
 bool  showSTop2 = sT2ok and not sT2_CW and not sT2_PW and not sT2_C2 and not sT2_P2
 
-string nQCW  = (qCW_PW ? "NQ Call + Put Wall" : "NQ Call Wall") + (qCW_Top ? " + Top GEX" + signo(qqqTopSign) : "") + w2txt(qC2_CW, qP2_CW) + t2txt(qT2onCW, qqqTop2Sign)
-string nQPW  = (qPW_Top ? "NQ Put Wall + Top GEX" + signo(qqqTopSign) : "NQ Put Wall") + w2txt(qC2_PW, qP2_PW) + t2txt(qT2onPW, qqqTop2Sign)
+string nQCW  = (qCW_PW ? "NQ Call + Put Wall" : "NQ Call Wall") + (qCW_Top ? " + Top GEX" + signo(qqqTopSign) : "") + w2txt(qC2_CW, qP2_CW) + t2txt(qT2onCW, qqqTop2Sign) + fuego(qFireCW)
+string nQPW  = (qPW_Top ? "NQ Put Wall + Top GEX" + signo(qqqTopSign) : "NQ Put Wall") + w2txt(qC2_PW, qP2_PW) + t2txt(qT2onPW, qqqTop2Sign) + fuego(qFirePW)
 string nQTop = "NQ Top GEX" + signo(qqqTopSign) + w2txt(qC2_Top, qP2_Top)
-string nSCW  = (sCW_PW ? "SPY Call + Put Wall" : "SPY Call Wall") + (sCW_Top ? " + Top GEX" + signo(spyTopSign) : "") + w2txt(sC2_CW, sP2_CW) + t2txt(sT2onCW, spyTop2Sign)
-string nSPW  = (sPW_Top ? "SPY Put Wall + Top GEX" + signo(spyTopSign) : "SPY Put Wall") + w2txt(sC2_PW, sP2_PW) + t2txt(sT2onPW, spyTop2Sign)
+string nSCW  = (sCW_PW ? "SPY Call + Put Wall" : "SPY Call Wall") + (sCW_Top ? " + Top GEX" + signo(spyTopSign) : "") + w2txt(sC2_CW, sP2_CW) + t2txt(sT2onCW, spyTop2Sign) + fuego(sFireCW)
+string nSPW  = (sPW_Top ? "SPY Put Wall + Top GEX" + signo(spyTopSign) : "SPY Put Wall") + w2txt(sC2_PW, sP2_PW) + t2txt(sT2onPW, spyTop2Sign) + fuego(sFirePW)
 string nSTop = "SPY Top GEX" + signo(spyTopSign) + w2txt(sC2_Top, sP2_Top)
 string nQCW2 = (qW2same ? "NQ Call + Put Wall 2" : "NQ Call Wall 2") + t2txt(qT2onC2, qqqTop2Sign)
 string nQPW2 = (qW2same ? "NQ Call + Put Wall 2" : "NQ Put Wall 2") + t2txt(qT2onP2, qqqTop2Sign)
@@ -281,6 +293,7 @@ drawLine(line ln, float y, color c, int transp, string st, bool show) =>
         line.set_xy2(res, bar_index, y)
     res
 
+// "<name> <NQ price>  (<ETF strike>)". (+)/(−) is inside the name. The parentheses are the strike.
 drawLabel(label lb, float y, string name, float strike, color c, int off, bool show) =>
     string txt = name + " " + str.tostring(y, "#,##0.00") + "  (" + str.tostring(strike) + ")"
     label res = lb

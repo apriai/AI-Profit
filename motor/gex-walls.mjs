@@ -72,11 +72,13 @@ export const INPUTS = [
   ['QQQ Top GEX 2', 'qqqTop2'], ['QQQ Top GEX 2 %', 'qqqTop2Pct'],
   ['SPY Top GEX 2', 'spyTop2'], ['SPY Top GEX 2 %', 'spyTop2Pct'],
   // 1 = neto positivo, −1 = neto negativo, 0 = sin signo (un Pine o un guardado viejo).
-  ['QQQ Top GEX sign', 'qqqTopSign'], ['QQQ Top GEX 2 sign', 'qqqTop2Sign'],
-  ['SPY Top GEX sign', 'spyTopSign'], ['SPY Top GEX 2 sign', 'spyTop2Sign'],
+  // El tercer campo es el in_N del Pine de ahora (van después de Top GEX 2; el interruptor del 🔥 es in_65 y no se escribe).
+  // Si getInputsInfo no trae el nombre, se usan solo cuando ese id existe. Un Pine viejo no tiene in_61 y no se toca.
+  ['QQQ Top GEX sign', 'qqqTopSign', 'in_61'], ['QQQ Top GEX 2 sign', 'qqqTop2Sign', 'in_62'],
+  ['SPY Top GEX sign', 'spyTopSign', 'in_63'], ['SPY Top GEX 2 sign', 'spyTop2Sign', 'in_64'],
 ];
-// Everything after the original 8 is optional: if the chart's Pine has no input with that name it is skipped
-// (never written to an in_N guess). Keep this count in sync with the original 8 above.
+// Everything after the original 8 is optional: if the chart's Pine has no input with that name it is skipped,
+// unless that row has an in_N and the study actually has it (the four sign inputs). Keep this count in sync with the original 8 above.
 export const INPUTS_BASE = 8;
 // Precios de NQ ya convertidos. El Pine los dibuja tal cual cuando Mode = "Fixed NQ levels" y no los vuelve a
 // multiplicar por el cierre vivo. Los nombres ya existían: no se agregan inputs ni se mueve su orden.
@@ -707,11 +709,26 @@ export function expresionAplicar(valores, { nombre = GEX_WALLS_NOMBRE, studyId =
     var id=buscar(); if(!id) return {ok:false,motivo:'no está en el gráfico'};
     var st=null; try{ st=c.getStudyById(id); }catch(e){}
     if(!st||typeof st.getInputValues!=='function'||typeof st.setInputValues!=='function') return {ok:false,motivo:'sin inputs'};
-    var nombres={}; try{ var info=typeof st.getInputsInfo==='function'?st.getInputsInfo():[]; for(var k=0;k<info.length;k++){ var it=info[k]; if(it&&it.type!=='color'&&it.name&&!nombres[it.name]) nombres[it.name]=it.id; } }catch(e){}
-    var ids={}; ids.mode=nombres['Mode']||'in_0';
-    for(var m=0;m<J.inputs.length;m++){ var hallado=nombres[J.inputs[m][0]]; if(hallado) ids[J.inputs[m][1]]=hallado; else if(m<J.base) ids[J.inputs[m][1]]='in_'+(m+1); }
+    var nombres={}; try{ var info=typeof st.getInputsInfo==='function'?st.getInputsInfo():[]; for(var k=0;k<info.length;k++){ var it=info[k]; if(!it||String(it.type||'').toLowerCase()==='color') continue; var nom=''; if(it.name&&String(it.name).trim()&&String(it.name).trim()!==String(it.id||'')) nom=String(it.name).trim(); else if(it.title&&String(it.title).trim()&&String(it.title).trim()!==String(it.id||'')) nom=String(it.title).trim(); if(nom&&!nombres[nom]) nombres[nom]=it.id; } }catch(e){}
     var actual=st.getInputValues()||[];
     function esta(id){ for(var e=0;e<actual.length;e++){ if(String(actual[e].id)===String(id)) return true; } return false; }
+    var ids={}; ids.mode=nombres['Mode']||'in_0';
+    // El signo no depende del modo: Live, Fixed NQ levels y el reaplicar del reinicio pasan por aquí.
+    // Sin nombre (getInputsInfo caído) el signo usa su in_N, igual que los precios de NQ. Las banderas siguen sin adivinarse.
+    for(var m=0;m<J.inputs.length;m++){ var fila=J.inputs[m]; var hallado=nombres[fila[0]]; if(hallado&&esta(hallado)) ids[fila[1]]=hallado; else if(m<J.base) ids[fila[1]]='in_'+(m+1); else if(fila[2]&&esta(fila[2])) ids[fila[1]]=fila[2]; }
+    function marcaSigno(v){ var n=Number(v); if(n>0) return '+'; if(n<0) return '-'; if(n===0) return '0'; return '?'; }
+    function textoSignos(lista){
+      var def=[['qqqTopSign','QQQ top'],['qqqTop2Sign','QQQ top 2'],['spyTopSign','SPY top'],['spyTop2Sign','SPY top 2']];
+      var partes=[], fuente=lista||[];
+      for(var i=0;i<def.length;i++){
+        var clave=def[i][0], etq=def[i][1], sid=ids[clave];
+        if(!sid){ partes.push(etq+' sin input'); continue; }
+        var visto, hay=false;
+        for(var j=0;j<fuente.length;j++){ if(String(fuente[j].id)===String(sid)){ visto=fuente[j].value; hay=true; break; } }
+        partes.push(etq+' '+marcaSigno(hay?visto:NaN)+' ('+sid+'='+(hay?visto:'?')+')');
+      }
+      return partes.join(' · ');
+    }
     var quiero={};
     var fijo=false;
     // Solo se congela si este corte trae precios de NQ y el estudio tiene los inputs de QQQ y de SPY.
@@ -739,14 +756,14 @@ export function expresionAplicar(valores, { nombre = GEX_WALLS_NOMBRE, studyId =
     // Estudio dañado: TradingView lo dejó sin sus inputs (ninguno de los in_N). Se quita para que la granja lo reinstale limpio.
     function danado(lista){ if(!lista.length) return true; for(var d=0;d<lista.length;d++){ if(/^in_\\d+$/.test(String(lista[d].id))) return false; } return true; }
     if(vistos===0 && danado(actual)){
-      if(J.reparar && typeof c.removeEntity==='function'){ try{ c.removeEntity(id); return {ok:false, motivo:'estudio dañado: lo quité para reinstalarlo', danado:true, quitado:true, studyId:id}; }catch(e){} }
-      return {ok:false, motivo:'estudio dañado', danado:true, studyId:id};
+      if(J.reparar && typeof c.removeEntity==='function'){ try{ c.removeEntity(id); return {ok:false, motivo:'estudio dañado: lo quité para reinstalarlo', danado:true, quitado:true, studyId:id, signos:textoSignos(actual)}; }catch(e){} }
+      return {ok:false, motivo:'estudio dañado', danado:true, studyId:id, signos:textoSignos(actual)};
     }
-    if(vistos<esperados) return {ok:false,motivo:'inputs distintos ('+vistos+')'};
+    if(vistos<esperados) return {ok:false,motivo:'inputs distintos ('+vistos+')', signos:textoSignos(actual)};
     var cambios=[];
     for(var a2=0;a2<actual.length;a2++){ if(tiene(actual[a2].id) && !igual(actual[a2].value,quiero[actual[a2].id])) cambios.push({id:actual[a2].id, value:quiero[actual[a2].id]}); }
     var ya=[]; for(var y=0;y<actual.length;y++){ if(tiene(actual[y].id)) ya.push(actual[y].id+'='+actual[y].value); }
-    if(!cambios.length) return {ok:true, studyId:id, aplicados:vistos, cambio:false, visible:lee(st), leidos:ya.join(' '), motivo:''};
+    if(!cambios.length) return {ok:true, studyId:id, aplicados:vistos, cambio:false, visible:lee(st), leidos:ya.join(' '), motivo:'', signos:textoSignos(actual)};
     // El ojo manda: lo que tenía antes de escribir (visible u oculto) es lo que queda después.
     var vis=lee(st);
     st.setInputValues(cambios);
@@ -770,7 +787,7 @@ export function expresionAplicar(valores, { nombre = GEX_WALLS_NOMBRE, studyId =
     }
     var roto=bien===0 && danado(despues);
     var leidos=[]; for(var l=0;l<despues.length;l++){ if(tiene(despues[l].id)) leidos.push(despues[l].id+'='+despues[l].value); }
-    return {leidos:leidos.join(' '), ok:bien===vistos, studyId:id2, aplicados:bien, cambio:true, restaurado:restaurado, visible:lee(st2), danado:roto||undefined, motivo:bien===vistos?'':(roto?'estudio dañado tras escribir':'no se confirmaron los inputs')};
+    return {leidos:leidos.join(' '), ok:bien===vistos, studyId:id2, aplicados:bien, cambio:true, restaurado:restaurado, visible:lee(st2), danado:roto||undefined, motivo:bien===vistos?'':(roto?'estudio dañado tras escribir':'no se confirmaron los inputs'), signos:textoSignos(despues)};
   })()`;
 }
 
@@ -969,10 +986,13 @@ export function crearGexWalls(opts = {}) {
     if (res && res.quitado) { reparado = true; if (opts.alQuitar) { try { opts.alQuitar(); } catch {} } }
     const aplicarMs = ahora() - tA;
     const motivo = res && res.ok ? '' : `aplicar: ${(res && res.motivo) || 'error'}`;
-    const nota = [notaBase, res && res.restaurado ? 'ojo restaurado' : '', res && res.visible === false ? 'oculto' : '', res && res.leidos ? `leído ${res.leidos}` : ''].filter(Boolean).join(' · ');
+    const signosTxt = res && res.signos ? String(res.signos) : '';
+    const signoEscrito = !!(res && res.ok && signosTxt && !signosTxt.includes('sin input'));
+    const signoTv = signosTxt ? `${signoEscrito ? 'signo escrito en TradingView' : 'signo en TradingView'} ${signosTxt}` : '';
+    const nota = [notaBase, res && res.restaurado ? 'ojo restaurado' : '', res && res.visible === false ? 'oculto' : '', res && res.leidos ? `leído ${res.leidos}` : '', signoTv].filter(Boolean).join(' · ');
     const linea = lineaWalls({ ...ultimo, aplicarMs, totalMs: totalMs != null ? totalMs : aplicarMs, error: motivo, nota });
     const cambio = !!(res && res.ok && res.cambio !== false);
-    if (notaBase || motivo !== ultimoMotivo || cambio) anotar(opts.dir, linea);
+    if (notaBase || motivo !== ultimoMotivo || cambio || signoTv) anotar(opts.dir, linea);
     ultimoMotivo = motivo;
     verificado = ahora();
     const sinEstudio = !!(res && (res.quitado || res.motivo === 'no está en el gráfico'));
