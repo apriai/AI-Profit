@@ -10,6 +10,17 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.8] — 2026-11-30
+### Corregido
+- **El Top GEX del gráfico vuelve a mostrar `(+)` o `(−)`.** En la 0.13.7 el motor ya calculaba el signo y el Pine ya lo pintaba, pero solo lo escribía en TradingView si el estudio devolvía el nombre del input. En Windows esa lista a veces no trae el nombre: los precios de NQ sí se escribían (tienen `in_9`…`in_18` de respaldo) y el signo no, así que se quedaba en 0 y la etiqueta no llevaba paréntesis. Ahora «QQQ Top GEX sign», «QQQ Top GEX 2 sign», «SPY Top GEX sign» y «SPY Top GEX 2 sign» también se escriben por `in_61`…`in_64` cuando el nombre no viene, si el estudio tiene ese input. «Fixed NQ levels» y el reaplicar al reiniciar usan el mismo camino. Un Pine viejo, sin esos inputs, no se toca.
+- **`gex.log` anota el signo que quedó en TradingView.** Por ejemplo: `signo escrito en TradingView QQQ top - (in_61=-1) · QQQ top 2 0 (in_62=0) · SPY top + (in_63=1) · SPY top 2 - (in_64=-1)`. Si el estudio no tiene el input, dice `sin input`.
+- La etiqueta sigue siendo el nombre, el precio de NQ y el strike del ETF entre paréntesis (`SPY Call + Put Wall + Top GEX (+) 27,178.50  (735)`). El `(735)` es el strike, no el signo. El `(+)` o `(−)` va en el nombre.
+### Agregado
+- **🔥 cuando los niveles principales comparten strike.** Si dos o más de Call Wall, Put Wall y Top GEX del mismo ETF caen en el mismo precio y se dibujan en una sola línea con «+», la etiqueta lleva 🔥: «SPY Call + Put Wall + Top GEX 🔥». El ⚡ no cambia: solo cuando un nivel «2» (Call Wall 2, Put Wall 2 o Top GEX 2) cae sobre una línea ya dibujada. Si pasan las dos cosas, se ven los dos. Top GEX 2 solo, en su línea, sigue sin emoji. El interruptor «Show 🔥 when main levels share a strike» arranca prendido.
+### Notas
+- No cambian colores, estilos, bandas, el 80 % ni el corte de 30 minutos. El Pine de «Gex - Put/Call Walls» pasa a la versión 7 del manifiesto para que el gráfico suelte la copia vieja y cargue esta. No cambia las órdenes.
+- En `motor/Granja-de-Cuentas-v2.html` solo cambia el texto de respaldo de la versión, `v0.13.8`.
+
 ## [0.13.7] — 2026-11-30
 ### Agregado
 - **«Gex - Put/Call Walls»: Top GEX 2.** Para cada ETF (QQQ y SPY por separado) el Top GEX sigue siendo el strike con mayor |call GEX + put GEX|. Top GEX 2 es el segundo strike con esa misma cuenta, y solo se muestra si su |GEX| es al menos el 80 % del primero. El 80 % es `UMBRAL_TOP2` en el motor y el input «Top GEX 2 min ratio» del Pine (los dos arrancan en 0.80).
