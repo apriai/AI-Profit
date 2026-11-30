@@ -2,8 +2,10 @@
 // Fórmulas tal cual la especificación (GEX = gamma × OI × 100 × spot² × 0.01; calls +, puts −;
 // gamma de Black-Scholes con r = 0.04 si CBOE no la trae; Zero Gamma en una rejilla de ±5 % en pasos de 0.1 %).
 // La granja calcula cada 30 minutos de 8:00 a 16:00 ET (HORAS_ET; más una vez al arrancar). En cada corte lee una vez
-// el precio del gráfico (NQ o MNQ) y el spot de CBOE, convierte los strikes a un precio fijo de NQ y lo escribe en
-// «Fixed NQ levels». Hasta el corte siguiente las líneas no se mueven con la vela. No envía órdenes.
+// el precio del gráfico (NQ o MNQ) y pasa los strikes a un precio fijo de NQ («Fixed NQ levels»). El ratio NQ/QQQ y
+// NQ/SPY usa precios del mismo instante: nunca el NQ vivo del gráfico partido por el spot atrasado de CBOE
+// (`current_price`, ~15 min; el `timestamp` del JSON es la hora de publicación, no la del precio). Hasta el corte
+// siguiente las líneas no se mueven con la vela. No envía órdenes.
 // Con el panel de operar abierto o un trade abierto no se calcula ni se aplica: queda pendiente y corre al cerrarse.
 // Si el ojo está apagado no se baja ni se calcula. Al prenderlo se muestran antes los últimos niveles guardados y luego se calcula uno nuevo.
 import fs from 'node:fs';
@@ -27,6 +29,16 @@ export const URLS = {
   QQQ: 'https://cdn.cboe.com/api/global/delayed_quotes/options/QQQ.json',
   SPY: 'https://cdn.cboe.com/api/global/delayed_quotes/options/SPY.json',
 };
+// Cotización sincronizada, sin clave. QQQ y SPY salen en vivo; NQ=F en Yahoo va ~10 min atrás, así que no se
+// empareja su regularMarketPrice con el ETF en vivo: o el ETF está fresco junto al NQ del gráfico, o se alinean
+// las velas de 1 minuto (el mismo minuto en los dos lados).
+export const URLS_COTIZ = {
+  NQ: 'https://query1.finance.yahoo.com/v8/finance/chart/NQ%3DF?interval=1m&range=1d&includePrePost=true',
+  QQQ: 'https://query1.finance.yahoo.com/v8/finance/chart/QQQ?interval=1m&range=1d&includePrePost=true',
+  SPY: 'https://query1.finance.yahoo.com/v8/finance/chart/SPY?interval=1m&range=1d&includePrePost=true',
+};
+export const VENTANA_VIVO_MS = 2 * 60 * 1000;
+export const TOPE_ATRASO_MS = 20 * 60 * 1000;
 export const CABECERAS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
   Referer: 'https://www.cboe.com/',
@@ -291,8 +303,8 @@ export function aNq(nivel, nq, etf) {
 }
 
 // Un corte: los 12 niveles (y el ratio NQ/ETF) quedan en un precio de NQ que ya no depende del tick.
-// `nq` es el cierre del gráfico en ese instante. El spot es el de CBOE (`current_price`), el mismo con el que se
-// calcularon los strikes. En pre-market el futuro ya tiene precio; no hace falta la sesión regular del ETF.
+// `nq` y `spot` tienen que ser del mismo instante. `fijarNq` no llama aquí con el NQ vivo y el `current_price`
+// atrasado de CBOE: arma los niveles con `resolverLado`. Esta función queda para un par que ya viene sincronizado.
 export function preciosNqFijos(q, s, nq) {
   if (!(nq > 0)) return null;
   const L = { qqq: q || {}, spy: s || {} };
@@ -312,6 +324,182 @@ export function preciosNqFijos(q, s, nq) {
   if (L.qqq.spot > 0) out.nqRatioQqq = Math.round((nq / L.qqq.spot) * 10000) / 10000;
   if (L.spy.spot > 0) out.nqRatioSpy = Math.round((nq / L.spy.spot) * 10000) / 10000;
   return out;
+}
+
+// `last_trade_time` de CBOE es la hora del print, en America/New_York y sin zona («2026-11-30T11:01:12»).
+// El `timestamp` de arriba del JSON es la hora en que publicaron el archivo (UTC, casi «ahora»): no es la del precio.
+export function instanteEnET(year, month, day, hour, minute, second = 0) {
+  let utc = Date.UTC(year, month - 1, day, hour + 5, minute, second);
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  });
+  for (let i = 0; i < 4; i++) {
+    const partes = Object.fromEntries(fmt.formatToParts(new Date(utc)).map(p => [p.type, p.value]));
+    const visto = Date.UTC(+partes.year, +partes.month - 1, +partes.day, +partes.hour, +partes.minute, +partes.second);
+    utc += Date.UTC(year, month - 1, day, hour, minute, second) - visto;
+  }
+  return utc;
+}
+export function horaPrecioCboe(json) {
+  const data = json && json.data;
+  const raw = data && (data.last_trade_time || data.lastTradeTime);
+  if (raw == null || raw === '') return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(raw).trim());
+  if (!m) return null;
+  return instanteEnET(+m[1], +m[2], +m[3], +m[4], +m[5], m[6] ? +m[6] : 0);
+}
+
+function candidatoYahoo(precio, tiempo) {
+  const p = Number(precio);
+  const t = Number(tiempo);
+  if (!(p > 0) || !(t > 0)) return null;
+  return { precio: p, timeMs: t > 1e12 ? t : t * 1000 };
+}
+// regularMarketPrice y, si es más fresco, el pre o el post (a las 8:00 el regular puede ser el cierre de ayer).
+export function cotizacionDeYahoo(json) {
+  const res = json && json.chart && Array.isArray(json.chart.result) ? json.chart.result[0] : null;
+  if (!res || !res.meta) return null;
+  const meta = res.meta;
+  const opciones = [
+    candidatoYahoo(meta.regularMarketPrice, meta.regularMarketTime),
+    candidatoYahoo(meta.preMarketPrice, meta.preMarketTime),
+    candidatoYahoo(meta.postMarketPrice, meta.postMarketTime),
+  ].filter(Boolean).sort((a, b) => b.timeMs - a.timeMs);
+  const mejor = opciones[0] || null;
+  const ts = Array.isArray(res.timestamp) ? res.timestamp : [];
+  const closes = (((res.indicators || {}).quote || [])[0] || {}).close || [];
+  const barras = [];
+  for (let i = 0; i < ts.length; i++) {
+    const precio = Number(closes[i]);
+    const t = Number(ts[i]);
+    if (precio > 0 && t > 0) barras.push({ timeMs: t * 1000, precio });
+  }
+  if (!mejor && !barras.length) return null;
+  return { precio: mejor ? mejor.precio : null, timeMs: mejor ? mejor.timeMs : null, barras };
+}
+
+function porMinuto(barras) {
+  const m = new Map();
+  for (const b of barras || []) {
+    if (!(b && b.precio > 0) || !(b.timeMs > 0)) continue;
+    const min = Math.floor(b.timeMs / 60000) * 60000;
+    const prev = m.get(min);
+    if (!prev || b.timeMs >= prev.timeMs) m.set(min, b);
+  }
+  return m;
+}
+// Último minuto en el que los dos lados tienen cierre, y que no esté más viejo que `topeMs`.
+export function parMasReciente(barrasNq, barrasEtf, ahora, topeMs = TOPE_ATRASO_MS) {
+  const nq = porMinuto(barrasNq);
+  const etf = porMinuto(barrasEtf);
+  let mejor = null;
+  for (const [min, b] of nq) {
+    const e = etf.get(min);
+    if (!e) continue;
+    if (!(ahora > 0) || ahora - min > topeMs) continue;
+    if (!mejor || min > mejor.min) mejor = { min, nq: b, etf: e };
+  }
+  return mejor;
+}
+
+function ladoOk(fuente, nq, nqMs, etf, etfMs) {
+  return { ok: true, fuente, nq, nqMs, etf, etfMs, ratio: Math.round((nq / etf) * 10000) / 10000 };
+}
+// Un lado (QQQ o SPY). Nunca devuelve NQ vivo / spot de CBOE si esas horas no coinciden.
+// 1) NQ del gráfico + ETF de Yahoo si el ETF es de hace menos de VENTANA_VIVO_MS.
+// 2) Velas de 1 min de NQ=F y del ETF en el mismo minuto (los dos atrasados lo mismo).
+// 3) Spot de CBOE + vela de NQ=F en el minuto de last_trade_time (los dos ~15 min atrás).
+// 4) El ratio anterior, si nada de lo de arriba está fresco.
+export function resolverLado({ nqVivo, ahora, yahooNq, yahooEtf, cboeSpot, cboeTimeMs, ratioPrevio, ventanaMs = VENTANA_VIVO_MS, topeMs = TOPE_ATRASO_MS } = {}) {
+  const t = Number(ahora);
+  const etf = yahooEtf || null;
+  if (nqVivo > 0 && etf && etf.precio > 0 && etf.timeMs > 0 && Number.isFinite(t) && Math.abs(etf.timeMs - t) <= ventanaMs) {
+    return ladoOk('vivo', nqVivo, t, etf.precio, etf.timeMs);
+  }
+  const par = parMasReciente(yahooNq && yahooNq.barras, etf && etf.barras, t, topeMs);
+  if (par) return ladoOk('yahoo', par.nq.precio, par.nq.timeMs, par.etf.precio, par.etf.timeMs);
+  if (cboeSpot > 0 && cboeTimeMs > 0 && Number.isFinite(t) && t - cboeTimeMs <= topeMs && cboeTimeMs - t <= 60000) {
+    const min = Math.floor(cboeTimeMs / 60000) * 60000;
+    let barra = null;
+    for (const b of (yahooNq && yahooNq.barras) || []) {
+      if (!(b && b.precio > 0) || !(b.timeMs > 0)) continue;
+      if (Math.floor(b.timeMs / 60000) * 60000 !== min) continue;
+      if (!barra || b.timeMs >= barra.timeMs) barra = b;
+    }
+    if (barra && Math.abs(barra.timeMs - cboeTimeMs) <= 60000) return ladoOk('cboe+nq', barra.precio, barra.timeMs, cboeSpot, cboeTimeMs);
+  }
+  if (ratioPrevio > 0) return { ok: true, fuente: 'anterior', ratio: ratioPrevio, nq: null, nqMs: null, etf: null, etfMs: null };
+  return { ok: false, fuente: 'ninguna', ratio: null, nq: null, nqMs: null, etf: null, etfMs: null };
+}
+
+export function aNqRatio(nivel, ratio) {
+  if (!(nivel > 0) || !(ratio > 0)) return null;
+  return Math.round(nivel * ratio * 4) / 4;
+}
+
+const LADOS_NQ = {
+  qqq: [
+    ['call', 'nqQqqCall', 'qqqCall'], ['put', 'nqQqqPut', 'qqqPut'], ['top', 'nqQqqTop', 'qqqTop'],
+    ['zeroGamma', 'nqQqqZG', 'qqqZG'], ['call2', 'nqQqqCall2', 'qqqCall2'], ['put2', 'nqQqqPut2', 'qqqPut2'],
+  ],
+  spy: [
+    ['call', 'nqSpyCall', 'spyCall'], ['put', 'nqSpyPut', 'spyPut'], ['top', 'nqSpyTop', 'spyTop'],
+    ['zeroGamma', 'nqSpyZG', 'spyZG'], ['call2', 'nqSpyCall2', 'spyCall2'], ['put2', 'nqSpyPut2', 'spyPut2'],
+  ],
+};
+function redondeoEtf(v) { return v > 0 ? Math.round(v * 100) / 100 : 0; }
+// Con fuente «anterior» un strike que no cambió conserva el precio de NQ ya escrito (no se recalcula con un ratio redondeado).
+export function aplicarLados(q, s, ladoQ, ladoS, previos) {
+  const out = {};
+  const poner = (niv, lado, filas, claveRatio) => {
+    if (!lado || !lado.ok) return;
+    for (const [campo, claveNq, claveEtf] of filas) {
+      const nivel = niv && niv[campo];
+      const prevEtf = previos ? Number(previos[claveEtf]) : NaN;
+      const prevNq = previos ? Number(previos[claveNq]) : NaN;
+      let v = null;
+      if (lado.fuente === 'anterior' && prevNq > 0 && redondeoEtf(nivel) === prevEtf && prevEtf > 0) v = prevNq;
+      else if (lado.nq > 0 && lado.etf > 0) v = aNq(nivel, lado.nq, lado.etf);
+      else v = aNqRatio(nivel, lado.ratio);
+      out[claveNq] = v == null ? 0 : v;
+    }
+    if (lado.ratio > 0) out[claveRatio] = lado.ratio;
+  };
+  poner(q, ladoQ, LADOS_NQ.qqq, 'nqRatioQqq');
+  poner(s, ladoS, LADOS_NQ.spy, 'nqRatioSpy');
+  return out;
+}
+
+function pxLog(v) { return !(v > 0) ? '—' : (Math.round(v * 100) / 100).toFixed(2); }
+function tmLog(ms) { return ms > 0 ? new Date(ms).toISOString() : '—'; }
+export function textoRatio(ratio) {
+  if (!ratio) return '';
+  const uno = (sym, etfNom, d) => {
+    if (!d) return `ratio ${sym} ninguna`;
+    const r = d.ratio > 0 ? Number(d.ratio).toFixed(4) : '—';
+    return `ratio ${sym} ${d.fuente || 'ninguna'} NQ ${pxLog(d.nq)} @ ${tmLog(d.nqMs)} ${etfNom} ${pxLog(d.etf)} @ ${tmLog(d.etfMs)} = ${r}`;
+  };
+  const extra = ratio.error ? ` cotización ${ratio.error}` : '';
+  return ` · ${uno('QQQ', 'QQQ', ratio.qqq)} · ${uno('SPY', 'SPY', ratio.spy)}${extra}`;
+}
+
+export async function bajarCotizacion(fetchImpl = globalThis.fetch) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 8000);
+  const headers = { 'User-Agent': CABECERAS['User-Agent'], Accept: 'application/json' };
+  try {
+    const entradas = await Promise.all(['NQ', 'QQQ', 'SPY'].map(async (sym) => {
+      try {
+        const res = await fetchImpl(URLS_COTIZ[sym], { headers, signal: ac.signal });
+        if (!res || !res.ok) return [sym, null];
+        const json = typeof res.json === 'function' ? await res.json() : JSON.parse(await res.text());
+        return [sym, cotizacionDeYahoo(json)];
+      } catch { return [sym, null]; }
+    }));
+    const o = Object.fromEntries(entradas);
+    return { nq: o.NQ || null, qqq: o.QQQ || null, spy: o.SPY || null };
+  } finally { clearTimeout(timer); }
 }
 
 export function valoresInputs(q, s) {
@@ -467,7 +655,7 @@ export function lineaWalls(r) {
   const t = `descarga QQQ ${r.qqqMs} ms · SPY ${r.spyMs} ms · cálculo ${r.calculoMs} ms (zero γ ${r.zgMs} ms) · aplicar ${r.aplicarMs == null ? '—' : r.aplicarMs + ' ms'} · total ${r.totalMs} ms`;
   const niv = `QQQ ${n2(q.spot)} call ${n2(q.call)} put ${n2(q.put)} top ${n2(q.top)} zg ${n2(q.zeroGamma)} (${q.contratos || 0}) · SPY ${n2(s.spot)} call ${n2(s.call)} put ${n2(s.put)} top ${n2(s.top)} zg ${n2(s.zeroGamma)} (${s.contratos || 0}) · call2/put2 QQQ ${n2(q.call2)}/${n2(q.put2)} SPY ${n2(s.call2)}/${n2(s.put2)} · ⚡ QQQ ${q.flags || 0} SPY ${s.flags || 0}`;
   const fijo = r.nq > 0 ? ` · NQ ${n2(r.nq)} fijo` : '';
-  return `${cab} ${t} · ${niv}${fijo}${r.error ? ` · error: ${r.error}` : r.nota ? ` · ${r.nota}` : ''}`;
+  return `${cab} ${t} · ${niv}${fijo}${textoRatio(r.ratio)}${r.error ? ` · error: ${r.error}` : r.nota ? ` · ${r.nota}` : ''}`;
 }
 
 const GUARDADO = 'gex-niveles.json';
@@ -512,6 +700,11 @@ export function crearGexWalls(opts = {}) {
   let arranque = true;
   // Lo último calculado se guarda: tras un reinicio, una actualización del indicador o un feriado se vuelve a poner lo de antes.
   let ultimo = leerGuardado(opts.dir); // { turno, at, valores, qqq, spy }
+  // Último ratio que sí salió de precios del mismo instante. Si la cotización falla, se reusa y no se parte el NQ vivo entre el spot atrasado.
+  let ratioPrevio = {
+    qqq: ultimo && Number(ultimo.valores.nqRatioQqq) > 0 ? Number(ultimo.valores.nqRatioQqq) : null,
+    spy: ultimo && Number(ultimo.valores.nqRatioSpy) > 0 ? Number(ultimo.valores.nqRatioSpy) : null,
+  };
   let aplicadoFirma = '';
   let estadoTxt = 'pendiente';
   let ocupado = false;
@@ -557,6 +750,8 @@ export function crearGexWalls(opts = {}) {
           nota = `ultimo dato (vencimiento ${elegido.clave})`;
         }
       }
+      qqq.cboeMs = horaPrecioCboe(qqqP.json);
+      spy.cboeMs = horaPrecioCboe(spyP.json);
       zgMs = (qqq.zgMs || 0) + (spy.zgMs || 0);
     } catch (e) {
       const linea = lineaWalls({ at, turno, qqqMs: qqqP.ms, spyMs: spyP.ms, calculoMs: ahora() - tC, zgMs: 0, totalMs: ahora() - t0, error: String(e && e.message || e) });
@@ -591,7 +786,8 @@ export function crearGexWalls(opts = {}) {
     return { res, aplicarMs, linea, cambio, ok: !!(res && res.ok) };
   }
 
-  // Una lectura de NQ por corte. Si falla, no se marca el turno: se reintenta y los muros anteriores se quedan.
+  // Una lectura de NQ por corte, emparejada con QQQ y SPY del mismo instante. Si no hay par sincronizado
+  // ni un ratio anterior, no se marca el turno: no se divide el NQ vivo entre el spot atrasado de CBOE.
   async function fijarNq(r) {
     if (!opts.precioNq) return { ok: true };
     if (!(r.qqq && r.qqq.contratos) && !(r.spy && r.spy.contratos)) return { ok: true };
@@ -600,9 +796,30 @@ export function crearGexWalls(opts = {}) {
     catch (e) { return { ok: false, motivo: `precio NQ: ${e && e.message || e}` }; }
     const px = typeof lee === 'number' ? lee : (lee && lee.ok !== false ? Number(lee.price) : NaN);
     if (!(px > 0)) return { ok: false, motivo: `precio NQ: ${(lee && lee.motivo) || 'sin precio'}` };
-    const fijos = preciosNqFijos(r.qqq, r.spy, px);
-    if (!fijos) return { ok: false, motivo: 'precio NQ: sin spot de QQQ ni de SPY' };
-    Object.assign(r.valores, fijos);
+    const t = ahora();
+    let cotiz = null;
+    let cotizError = '';
+    try { cotiz = await (opts.cotizar || bajarCotizacion)(); }
+    catch (e) { cotizError = String(e && e.message || e); }
+    const previos = ultimo && ultimo.valores;
+    const qqq = resolverLado({
+      nqVivo: px, ahora: t, yahooNq: cotiz && cotiz.nq, yahooEtf: cotiz && cotiz.qqq,
+      cboeSpot: r.qqq && r.qqq.spot, cboeTimeMs: r.qqq && r.qqq.cboeMs, ratioPrevio: ratioPrevio.qqq,
+    });
+    const spy = resolverLado({
+      nqVivo: px, ahora: t, yahooNq: cotiz && cotiz.nq, yahooEtf: cotiz && cotiz.spy,
+      cboeSpot: r.spy && r.spy.spot, cboeTimeMs: r.spy && r.spy.cboeMs, ratioPrevio: ratioPrevio.spy,
+    });
+    r.ratio = { qqq, spy, error: cotizError };
+    const necesitaQ = !!(r.qqq && r.qqq.contratos);
+    const necesitaS = !!(r.spy && r.spy.contratos);
+    if ((necesitaQ && !qqq.ok) || (necesitaS && !spy.ok)) {
+      const extra = cotizError ? `: ${cotizError}` : '';
+      return { ok: false, motivo: `ratio: sin cotización sincronizada (no uso el spot atrasado de CBOE)${extra}` };
+    }
+    Object.assign(r.valores, aplicarLados(r.qqq, r.spy, qqq, spy, previos));
+    if (qqq.ok && qqq.fuente !== 'anterior') ratioPrevio.qqq = qqq.ratio;
+    if (spy.ok && spy.fuente !== 'anterior') ratioPrevio.spy = spy.ratio;
     r.nq = px;
     return { ok: true };
   }

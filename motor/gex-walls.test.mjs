@@ -5,9 +5,10 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { instanteExpira } from './gex.mjs';
 import {
-  GEX_WALLS_NOMBRE, HORAS_ET, CABECERAS, URLS, gammaBS, gexDe, contratos0dte, nivelesEtf, zeroGamma, aNq,
+  GEX_WALLS_NOMBRE, HORAS_ET, CABECERAS, URLS, URLS_COTIZ, gammaBS, gexDe, contratos0dte, nivelesEtf, zeroGamma, aNq,
   valoresInputs, turnoActual, diaDeMercado, expresionAplicar, expresionPrecioNq, crearGexWalls, lineaWalls,
   proximoVencimiento, R, horasEntre, HORARIO, INPUTS, INPUTS_BASE, INPUTS_NQ, preciosNqFijos,
+  horaPrecioCboe, cotizacionDeYahoo, resolverLado, aplicarLados, bajarCotizacion, textoRatio, VENTANA_VIVO_MS,
 } from './gex-walls.mjs';
 
 // Horario, fácil de cambiar.
@@ -885,6 +886,11 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
       if (falla) return { ok: false, motivo: falla };
       return { ok: true, price: px, symbol: 'CME_MINI:MNQ1!' };
     },
+    // Mismo instante que el NQ del gráfico: el spot de CBOE (100) no es la fuente del ratio.
+    cotizar: async () => ({
+      qqq: { precio: 100, timeMs: relojF, barras: [] },
+      spy: { precio: 100, timeMs: relojF, barras: [] },
+    }),
     bajar: async (sym) => ({ json: sym === 'QQQ' ? json : zgJson, bytes: 10, ms: 7 }),
     aplicar: async (v) => { aplicadosF.push(JSON.parse(JSON.stringify(v))); return { ok: true, cambio: true }; },
   });
@@ -995,6 +1001,222 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
   assert.equal(escritos.length, 2);
   assert.equal(escritos[1].qqqCall, escritos[0].qqqCall);
   assert.equal((await g.correr()).nada, true);
+}
+
+// ════════════════════════ Ratio del mismo instante (no NQ vivo / spot atrasado de CBOE) ════════════════════════
+// Lo visto el 30-nov-2026 entre las 10:30 y las 11:00 ET: el NQ vivo subió +100.25 y el spot atrasado de CBOE
+// casi no se movió. Partir uno entre el otro inflaba el ratio y corría un strike quieto ~70 puntos.
+{
+  const NQ1 = 26931.50, NQ2 = 27031.75;
+  const QQQ1 = 655.70, QQQ_ATRASADO = 656.42;
+  const SPY1 = 731.10, SPY_ATRASADO = 731.36;
+  const T1 = Date.parse('2026-11-30T15:30:00.000Z'); // 10:30 ET
+  const T2 = Date.parse('2026-11-30T16:00:00.000Z'); // 11:00 ET
+  const T_CBOE = Date.parse('2026-11-30T15:45:00.000Z'); // last_trade_time, ~15 min atrás
+  assert.equal(horaPrecioCboe({ timestamp: '2026-11-30 16:15:13', data: { current_price: QQQ_ATRASADO } }), null);
+  assert.equal(horaPrecioCboe({ timestamp: '2026-11-30 16:15:13', data: { current_price: 656.04, last_trade_time: '2026-11-30T11:01:12' } }), Date.parse('2026-11-30T16:01:12.000Z'));
+  assert.equal(horaPrecioCboe({ data: { last_trade_time: '2026-07-15 10:00:00' } }), Date.parse('2026-07-15T14:00:00.000Z'));
+  const yahooPre = cotizacionDeYahoo({ chart: { result: [{ meta: {
+    regularMarketPrice: 650, regularMarketTime: 1_000,
+    preMarketPrice: QQQ1, preMarketTime: 2_000,
+  }, timestamp: [2_000], indicators: { quote: [{ close: [QQQ1] }] } }] } });
+  assert.equal(yahooPre.precio, QQQ1);
+  assert.equal(yahooPre.timeMs, 2_000_000);
+  assert.ok(URLS_COTIZ.NQ.includes('v8/finance/chart') && URLS_COTIZ.NQ.includes('NQ%3DF'));
+  assert.ok(URLS_COTIZ.QQQ.endsWith('includePrePost=true') && URLS_COTIZ.SPY.includes('/SPY?'));
+  assert.equal(VENTANA_VIVO_MS, 2 * 60 * 1000);
+
+  const qqqVivo2 = QQQ1 * (NQ2 / NQ1);
+  const spyVivo2 = SPY1 * (NQ2 / NQ1);
+  const ratioQ = Math.round((NQ1 / QQQ1) * 10000) / 10000;
+  const ratioS = Math.round((NQ1 / SPY1) * 10000) / 10000;
+  // Con estos precios el ratio redondeado es 41.0729 y 36.8370. El sesgo (NQ vivo / spot atrasado) da 41.1806 y 36.9609.
+  assert.equal(ratioQ.toFixed(4), '41.0729');
+  assert.equal(ratioS.toFixed(4), '36.8370');
+  assert.equal(Math.round((NQ2 / QQQ_ATRASADO) * 10000) / 10000, 41.1806);
+  assert.equal(Math.round((NQ2 / SPY_ATRASADO) * 10000) / 10000, 36.9609);
+  const falso660 = aNq(660, NQ2, QQQ_ATRASADO);
+  const quieto660 = aNq(660, NQ1, QQQ1);
+  assert.equal(quieto660, 27108);
+  assert.equal(falso660, 27179.25);
+  assert.equal(aNq(655, NQ1, QQQ1), 26902.75);
+  assert.equal(aNq(655, NQ2, QQQ_ATRASADO), 26973.25);
+  assert.ok(falso660 - quieto660 > 60, `el sesgo viejo mueve 660 de ${quieto660} a ${falso660}`);
+
+  const vivo = resolverLado({
+    nqVivo: NQ2, ahora: T2,
+    yahooEtf: { precio: qqqVivo2, timeMs: T2, barras: [] },
+    yahooNq: { barras: [{ timeMs: T_CBOE, precio: NQ1 }] },
+    cboeSpot: QQQ_ATRASADO, cboeTimeMs: T_CBOE, ratioPrevio: ratioQ,
+  });
+  assert.equal(vivo.fuente, 'vivo');
+  assert.equal(vivo.nq, NQ2);
+  assert.equal(vivo.etf, qqqVivo2);
+  assert.equal(vivo.ratio, ratioQ);
+  assert.equal(aNq(660, vivo.nq, vivo.etf), quieto660);
+  assert.equal(aNq(655, vivo.nq, vivo.etf), aNq(655, NQ1, QQQ1));
+  assert.notEqual(vivo.ratio, Math.round((NQ2 / QQQ_ATRASADO) * 10000) / 10000);
+
+  // ETF atrasado y sin velas: no se parte el NQ vivo. Se queda el ratio anterior y el strike no se mueve.
+  const atras = resolverLado({
+    nqVivo: NQ2, ahora: T2,
+    yahooEtf: { precio: QQQ_ATRASADO, timeMs: T_CBOE, barras: [] },
+    yahooNq: { barras: [] },
+    cboeSpot: QQQ_ATRASADO, cboeTimeMs: T_CBOE, ratioPrevio: ratioQ,
+  });
+  assert.equal(atras.fuente, 'anterior');
+  assert.equal(atras.ratio, ratioQ);
+  assert.equal(atras.nq, null);
+  const previos = { qqqCall: 660, qqqPut: 655, nqQqqCall: quieto660, nqQqqPut: aNq(655, NQ1, QQQ1) };
+  const pegado = aplicarLados({ call: 660, put: 655, top: null, zeroGamma: null, call2: null, put2: null }, { spot: 0 }, atras, { ok: false }, previos);
+  assert.equal(pegado.nqQqqCall, quieto660);
+  assert.equal(pegado.nqQqqPut, aNq(655, NQ1, QQQ1));
+  assert.equal(pegado.nqRatioQqq, ratioQ);
+  assert.notEqual(pegado.nqQqqCall, falso660);
+
+  // Sin ratio anterior, el print de CBOE se empareja con la vela de NQ de esa misma hora (no con el NQ vivo).
+  const nqEnCboe = 26950;
+  const conBarra = resolverLado({
+    nqVivo: NQ2, ahora: T2,
+    yahooEtf: { precio: QQQ_ATRASADO, timeMs: T_CBOE, barras: [] },
+    yahooNq: { barras: [{ timeMs: T_CBOE, precio: nqEnCboe }] },
+    cboeSpot: QQQ_ATRASADO, cboeTimeMs: T_CBOE, ratioPrevio: null,
+  });
+  assert.equal(conBarra.fuente, 'cboe+nq');
+  assert.equal(conBarra.nq, nqEnCboe);
+  assert.equal(conBarra.etf, QQQ_ATRASADO);
+  assert.notEqual(conBarra.nq, NQ2);
+  assert.ok(Math.abs(aNq(660, conBarra.nq, conBarra.etf) - falso660) > 20);
+
+  // Velas del mismo minuto, las dos atrasadas: tampoco entra el NQ vivo.
+  const porVela = resolverLado({
+    nqVivo: NQ2, ahora: T2,
+    yahooEtf: { precio: QQQ_ATRASADO, timeMs: T_CBOE, barras: [{ timeMs: T_CBOE, precio: 656.1 }] },
+    yahooNq: { barras: [{ timeMs: T_CBOE, precio: nqEnCboe }, { timeMs: T2, precio: NQ2 }] },
+    cboeSpot: QQQ_ATRASADO, cboeTimeMs: T_CBOE, ratioPrevio: ratioQ,
+  });
+  assert.equal(porVela.fuente, 'yahoo');
+  assert.equal(porVela.nq, nqEnCboe);
+  assert.equal(porVela.etf, 656.1);
+  // Una vela de hace más de 20 min no se usa: se queda el ratio anterior.
+  const vieja = resolverLado({
+    nqVivo: NQ2, ahora: T2,
+    yahooEtf: { precio: QQQ1, timeMs: T2 - 30 * 60 * 1000, barras: [{ timeMs: T2 - 30 * 60 * 1000, precio: QQQ1 }] },
+    yahooNq: { barras: [{ timeMs: T2 - 30 * 60 * 1000, precio: NQ1 }] },
+    cboeSpot: QQQ_ATRASADO, cboeTimeMs: T2 - 30 * 60 * 1000, ratioPrevio: ratioQ,
+  });
+  assert.equal(vieja.fuente, 'anterior');
+  const nada = resolverLado({ nqVivo: NQ2, ahora: T2, cboeSpot: QQQ_ATRASADO, cboeTimeMs: T_CBOE, ratioPrevio: null });
+  assert.equal(nada.ok, false);
+  assert.equal(nada.fuente, 'ninguna');
+  assert.match(textoRatio({ qqq: vivo, spy: resolverLado({ nqVivo: NQ2, ahora: T2, yahooEtf: { precio: spyVivo2, timeMs: T2 }, cboeSpot: SPY_ATRASADO, cboeTimeMs: T_CBOE }) }), /ratio QQQ vivo NQ 27031\.75 @ 2026-11-30T16:00:00\.000Z QQQ 658\.14 @ 2026-11-30T16:00:00\.000Z = 41\.0729/);
+  assert.match(textoRatio({ qqq: vivo, spy: { ok: true, fuente: 'vivo', nq: NQ2, nqMs: T2, etf: spyVivo2, etfMs: T2, ratio: ratioS } }), /SPY 733\.82 @ 2026-11-30T16:00:00\.000Z = 36\.8370/);
+
+  const pedidos = [];
+  const baja = await bajarCotizacion(async (url) => {
+    pedidos.push(url);
+    if (String(url).includes('/SPY?')) return { ok: false, status: 500 };
+    const esNq = String(url).includes('NQ%3DF');
+    const precio = esNq ? NQ2 : qqqVivo2;
+    return { ok: true, json: async () => ({ chart: { result: [{ meta: { regularMarketPrice: precio, regularMarketTime: T2 / 1000 }, timestamp: [T2 / 1000], indicators: { quote: [{ close: [precio] }] } }] } }) };
+  });
+  assert.equal(baja.qqq.precio, qqqVivo2);
+  assert.equal(baja.nq.precio, NQ2);
+  assert.equal(baja.spy, null);
+  assert.equal(pedidos.length, 3);
+  assert.ok(pedidos.some(u => u === URLS_COTIZ.NQ));
+
+  // De punta a punta: el strike quieto no persigue al NQ. Si Yahoo cae, se queda el ratio y no se aplica el sesgo.
+  const cadena = (spot, sym, call, put) => ({ data: {
+    current_price: spot,
+    last_trade_time: '2026-11-30T10:45:00',
+    options: [
+      { option: `${sym}261130C${String(call * 1000).padStart(8, '0')}`, gamma: 0.02, open_interest: 1000, iv: 0.2 },
+      { option: `${sym}261130P${String(put * 1000).padStart(8, '0')}`, gamma: 0.02, open_interest: 1000, iv: 0.2 },
+    ],
+  } });
+  const dirS = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-sync-'));
+  let relojS = T1;
+  let nqS = NQ1;
+  let modo = 'vivo';
+  const aplicadosS = [];
+  const gs = crearGexWalls({
+    dir: dirS,
+    ahora: () => relojS,
+    precioNq: async () => ({ ok: true, price: nqS, symbol: 'CME_MINI:NQ1!' }),
+    cotizar: async () => {
+      if (modo === 'cae') throw new Error('yahoo caído');
+      if (modo === 'atrasado') {
+        const viejo = relojS - 15 * 60 * 1000;
+        return { nq: { barras: [] }, qqq: { precio: QQQ_ATRASADO, timeMs: viejo, barras: [] }, spy: { precio: SPY_ATRASADO, timeMs: viejo, barras: [] } };
+      }
+      const escala = nqS / NQ1;
+      return {
+        nq: { barras: [] },
+        qqq: { precio: QQQ1 * escala, timeMs: relojS, barras: [] },
+        spy: { precio: SPY1 * escala, timeMs: relojS, barras: [] },
+      };
+    },
+    bajar: async (sym) => ({
+      json: sym === 'QQQ' ? cadena(modo === 'vivo' && relojS === T1 ? QQQ1 : QQQ_ATRASADO, 'QQQ', 660, 655) : cadena(modo === 'vivo' && relojS === T1 ? SPY1 : SPY_ATRASADO, 'SPY', 735, 730),
+      bytes: 10, ms: 3,
+    }),
+    aplicar: async (v) => { aplicadosS.push(JSON.parse(JSON.stringify(v))); return { ok: true, cambio: true }; },
+  });
+  assert.equal((await gs.correr()).ok, true);
+  assert.equal(aplicadosS[0].qqqCall, 660);
+  assert.equal(aplicadosS[0].qqqPut, 655);
+  assert.equal(aplicadosS[0].spyCall, 735);
+  assert.equal(aplicadosS[0].spyPut, 730);
+  assert.equal(aplicadosS[0].nqQqqCall, quieto660);
+  assert.equal(aplicadosS[0].nqQqqPut, aNq(655, NQ1, QQQ1));
+  assert.equal(aplicadosS[0].nqRatioQqq, ratioQ);
+  assert.equal(aplicadosS[0].nqRatioSpy, ratioS);
+  relojS = T2;
+  nqS = NQ2;
+  modo = 'salto';
+  assert.equal((await gs.correr()).ok, true);
+  assert.equal(aplicadosS[1].qqqCall, 660, 'la etiqueta del strike sigue');
+  assert.equal(aplicadosS[1].spyPut, 730);
+  assert.equal(aplicadosS[1].nqQqqCall, quieto660);
+  assert.equal(aplicadosS[1].nqQqqPut, aplicadosS[0].nqQqqPut);
+  assert.equal(aplicadosS[1].nqSpyCall, aplicadosS[0].nqSpyCall);
+  assert.equal(aplicadosS[1].nqSpyPut, aplicadosS[0].nqSpyPut);
+  assert.equal(aplicadosS[1].nqRatioQqq, ratioQ);
+  assert.equal(aplicadosS[1].nqRatioSpy, ratioS);
+  assert.notEqual(aplicadosS[1].nqQqqCall, falso660);
+  const logS = fs.readFileSync(path.join(dirS, 'gex.log'), 'utf8');
+  assert.match(logS, /ratio QQQ vivo NQ 27031\.75 @ 2026-11-30T16:00:00\.000Z QQQ 658\.14 @ 2026-11-30T16:00:00\.000Z = 41\.0729/);
+  assert.match(logS, /ratio SPY vivo NQ 27031\.75 @ 2026-11-30T16:00:00\.000Z SPY 733\.82 @ 2026-11-30T16:00:00\.000Z = 36\.8370/);
+  assert.doesNotMatch(logS, /41\.1806/);
+  relojS = Date.parse('2026-11-30T16:30:00.000Z');
+  nqS = 27132;
+  modo = 'atrasado';
+  assert.equal((await gs.correr()).ok, true);
+  assert.equal(aplicadosS[2].nqQqqCall, quieto660);
+  assert.equal(aplicadosS[2].nqQqqPut, aplicadosS[0].nqQqqPut);
+  assert.equal(aplicadosS[2].nqSpyCall, aplicadosS[0].nqSpyCall);
+  assert.equal(aplicadosS[2].nqRatioQqq, ratioQ);
+  assert.match(fs.readFileSync(path.join(dirS, 'gex.log'), 'utf8'), /ratio QQQ anterior NQ — @ — QQQ — @ — = 41\.0729/);
+  assert.match(fs.readFileSync(path.join(dirS, 'gex.log'), 'utf8'), /ratio SPY anterior/);
+
+  const dirN = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-sync-nada-'));
+  let aplicadosN = 0;
+  const gn = crearGexWalls({
+    dir: dirN,
+    ahora: () => T2,
+    precioNq: async () => ({ ok: true, price: NQ2 }),
+    cotizar: async () => { throw new Error('yahoo caído'); },
+    bajar: async (sym) => ({ json: cadena(sym === 'QQQ' ? QQQ_ATRASADO : SPY_ATRASADO, sym, sym === 'QQQ' ? 660 : 735, sym === 'QQQ' ? 655 : 730), bytes: 4, ms: 1 }),
+    aplicar: async () => { aplicadosN++; return { ok: true }; },
+  });
+  const malS = await gn.correr();
+  assert.match(malS.error, /sin cotización sincronizada/);
+  assert.match(malS.error, /yahoo caído/);
+  assert.equal(aplicadosN, 0);
+  assert.equal(gn.estado().valores, null);
+  assert.match(fs.readFileSync(path.join(dirN, 'gex.log'), 'utf8'), /no uso el spot atrasado de CBOE/);
+  assert.doesNotMatch(fs.readFileSync(path.join(dirN, 'gex.log'), 'utf8'), /41\.1806/);
 }
 
 console.log('gex-walls ok');
