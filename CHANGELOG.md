@@ -10,6 +10,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.6] — 2026-11-30
+### Cambiado
+- **La pastilla del GEX vuelve a decir «GEX + · Día de rango» o «GEX − · Día de expansión».** El texto visible ya no dice SPY. El signo y el color siguen saliendo del GEX neto de SPY 0DTE. El globo sigue mostrando SPY 0DTE, QQQ 0DTE y GEX Total, cada uno con su signo, y la hora.
+### Notas
+- La pastilla no cambia de tamaño, de lugar ni de color. No se toca la barra de la mascota. No hay avisos nuevos. No cambia las órdenes.
+
 ## [0.13.5] — 2026-11-30
 ### Corregido
 - **«Listo por hoy» ya no se enciende con el P&L de otra cuenta ni con una fecha vieja.** El letrero usa el mismo P&L de sesión que la fila «P&L sesión» de esa planta, y solo si esa fecha es el día de la sesión en curso. Si todavía no hay un saldo de inicio de sesión fiable, no se muestra.
