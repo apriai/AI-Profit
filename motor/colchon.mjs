@@ -698,7 +698,7 @@ export function createColchon(driverOrFactory = defaultDriver, opts = {}) {
         if (S.agregando) { await sleep(wait); continue; }
         S.enPaso = true;
         try {
-        if (paper && S.accountId && driver.accountId) { const cur = await driver.accountId(); if (cur && cur !== S.accountId) { S.error = `La cuenta activa cambió (${cur}) en mitad de la prueba: se deja de vigilar SIN cerrar nada. Revisa la cuenta ${S.account && S.account.name} en TradingView.`; log('ERROR', S.error); break; } }
+        if (paper && S.accountId && driver.accountId) { const cur = await driver.accountId(); if (cur && cur !== S.accountId) { S.error = `La cuenta activa cambió (${cur}) en mitad de la operación: se deja de vigilar SIN cerrar nada. Revisa la cuenta ${S.account && S.account.name} en TradingView.`; log('ERROR', S.error); break; } }
         const tRead = Date.now(); let pos = await driver.position(c.symbol); const sl0 = await driver.stop(); const tSeen = Date.now();
         if (pos && pos.transient) { ev('anomalia', { kind: 'lectura_fallida_transitoria', error: pos.transient }); await sleep(wait); continue; }
         // guarda de flat: 2 lecturas vacías seguidas, el tiempo de esas dos lecturas (~450 ms) y sin órdenes hijas SL/TP activas.
@@ -875,7 +875,7 @@ export function createColchon(driverOrFactory = defaultDriver, opts = {}) {
     strategies: () => ({ ok: true, default: DEFAULT_STRATEGY, strategies: listStrategies() }),
     async accounts() { try { const r = await (await D()).accounts(); return { ok: true, ...r, accounts: r.accounts.map(a => { const papel = isPaper(a.name || '', `${r.broker || ''} ${r.brokerId || ''}`), tiene = !!String(a.name || '').trim(), re = tiene && !papel; const hint = accountHintFor(a.name); const tipo = tipoDe({ id: a.name, name: a.name, type: hint.type }); const acc = { id: a.name, name: a.name, ...hint, ...(a.balance != null ? { balance: a.balance } : {}), ...(a.equity != null ? { equity: a.equity } : {}), type: tipo }; const rules = rulesFor({ id: a.name, name: a.name, ...acc }); const pnl = acc.balance != null ? Math.round((acc.balance - rules.start) * 100) / 100 : null; return { ...a, type: tipo, ...(acc.balance != null ? { balance: acc.balance, totalPnl: pnl } : { totalPnl: null }), allowed: tiene, real: re, realLabel: re ? realLabel(a.name) : null, plan: rules.size, ...(acc.planSaldo ? { planSaldo: acc.planSaldo } : {}), scale: rules.scale, start: rules.start, planStart: rules.start, dd: rules.dd, dailyLoss: rules.dailyLoss, profitTarget: rules.profitTarget, lockTriggerOver: rules.lockTriggerOver, lockFloorOver: rules.lockFloorOver, atRisk: rules.atRisk, maxMinis: maxQtyFor('NQ', acc), maxMicros: maxQtyFor('MNQ', acc) }; }) }; } catch (e) { driver = null; return { ok: false, err: 'Sin conexión con TradingView: ' + e.message, accounts: [] }; } },
     async start(args = {}) {
-      if (S.state === 'running') return { ok: false, err: 'Ya hay una prueba corriendo' };
+      if (S.state === 'running') return { ok: false, enCurso: true, err: 'Ya hay una operación en curso' };
       if (acctGuard.testActive) return { ok: false, err: 'esperando lectura…', waitingLectura: true };
       acctGuard.testActive = true;
       try {
@@ -972,7 +972,10 @@ export function createColchon(driverOrFactory = defaultDriver, opts = {}) {
       return { ok: true, status: S };
     },
     async add({ addQty } = {}) {
-      if (S.state !== 'running' || !trade) return { ok: false, err: 'No hay una operación abierta' };
+      if (S.state !== 'running' || !trade) {
+        if (S.state === 'done' || S.state === 'stopped') return { ok: false, cerrada: true, err: 'La operación ya se cerró' };
+        return { ok: false, err: 'No hay una operación abierta' };
+      }
       const q = Number(addQty);
       if (!Number.isInteger(q) || q < 1) return { ok: false, err: 'Cantidad inválida' };
       S.agregando = true;

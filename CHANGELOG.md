@@ -10,6 +10,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.2] — 2026-11-30
+### Corregido
+- **El panel del trade en vivo no se cierra si se intenta abrir otra operación.** Si el servidor responde «Ya hay una operación en curso», `#prLive` sigue abierto, el sondeo sigue y solo aparece un aviso breve. Antes ese error pasaba a «Bloqueado» y a los 6 segundos ocultaba el panel aunque el trade siguiera.
+- **Al pasar a hecho o detenido se ve el resumen.** Si el detalle tarda o no coincide la hora de inicio, el panel muestra «La posición se cerró» o «Detenido manualmente» en lugar de ocultarse.
+- **Agregar/Promediar al cierre.** Si la posición acaba de cerrarse, el aviso dice «La operación ya se cerró» y el panel pasa al resumen.
+- En ese flujo, los textos que decían «prueba» dicen «operación».
+### Notas
+- No cambia la barra del Profito hacia el SL y el TP. No se agrega un aviso de stop. No cambia las órdenes.
+
 ## [0.13.1] — 2026-11-30
 ### Corregido
 - **«Gex - Put/Call Walls»: los empates se leen en la etiqueta.** Si Call Wall y Put Wall caen en el mismo nivel, queda una sola etiqueta: «NQ Call + Put Wall», o «NQ Call + Put Wall + Top GEX» si también coincide Top GEX. Igual con SPY («SPY Call + Put Wall» / «SPY Call + Put Wall + Top GEX»). Se ocultan la etiqueta, la zona y la línea de Put Wall para que no se monten. Vale en «Live ratio» y en «Fixed NQ levels».
