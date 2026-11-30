@@ -5265,7 +5265,7 @@ function qu(){dh.update();const n=Math.min(dh.getDelta(),jx);qo+=n;const e=qo;fo
   <span class="sep"></span>
   <span id="tlGexBadge" class="gexBadge gex-off" data-state="off" tabindex="0" aria-describedby="tlGexTip" aria-label="GEX no disponible">
     <span class="gexMain"><b class="gexSign"></b><span class="gexDot" hidden>·</span><span class="gexLabel">GEX no disponible</span></span>
-    <span id="tlGexTip" class="gexTip" role="tooltip"><span class="gexTipTit">GEX no disponible</span></span>
+    <span id="tlGexTip" class="gexTip" role="tooltip"><span class="gexTipTit">GEX no disponible</span><span class="gexTipWhen"><span class="gexTipLine" data-k="signo">Signo · sin dato</span><span class="gexTipLine" data-k="muros">Muros · sin dato</span></span></span>
   </span>
   <span class="algoswrap">
     <button type="button" id="tlAlgosBtn" title="Profito Algoritmo" aria-label="Profito Algoritmo" aria-expanded="false" aria-haspopup="true"><span class="ico" aria-hidden="true">✨</span></button>
@@ -6575,7 +6575,7 @@ setTimeout(hook,600);})();</script>
   };
 })();
 </script>
-<div id="tl-version" style="position:fixed;left:8px;bottom:4px;z-index:9;font:10px/1 system-ui,-apple-system,Segoe UI,sans-serif;color:#9aa3b2;opacity:.38;pointer-events:none;user-select:none">v0.12.0</div>
+<div id="tl-version" style="position:fixed;left:8px;bottom:4px;z-index:9;font:10px/1 system-ui,-apple-system,Segoe UI,sans-serif;color:#9aa3b2;opacity:.38;pointer-events:none;user-select:none">v0.13.0</div>
 <script>(function(){var e=document.getElementById("tl-version");if(!e)return;try{fetch("/api/version",{cache:"no-store"}).then(function(r){return r.ok?r.text():""}).then(function(t){t=(t||"").trim();if(/^\d+\.\d+\.\d+$/.test(t))e.textContent="v"+t}).catch(function(){})}catch(x){}})();</script>
 <script>/* 0.7.0: Profito duerme al abrir (granja en pausa), riega con laptop durante un trade, y etiquetas de cuentas con saldo y etapa. Solo visual: no toca el motor de trading. */
 (function(){
@@ -7205,16 +7205,31 @@ window.__tlPropia={open,close,syncSize};
 #hud .gexBadge.gex-expansion .gexSign{color:#ffb347;text-shadow:0 0 12px rgba(255,180,70,.45),0 1px 2px rgba(0,0,0,.45)}
 #hud .gexBadge.gex-off{color:#c9c3d6;background:#1e0f3759;border-color:rgba(255,255,255,.22);box-shadow:none}
 #hud .gexBadge.gex-off .gexSign,#hud .gexBadge.gex-off .gexLabel{color:#c9c3d6;font-weight:650;text-shadow:none}
-#hud .gexBadge .gexTip{display:none;position:absolute;top:calc(100% + 10px);left:50%;transform:translateX(-50%);max-width:240px;padding:10px 12px;border-radius:14px;background:#1a1230;color:#fff;border:1px solid rgba(255,255,255,.22);box-shadow:0 18px 42px rgba(0,0,0,.55);z-index:90;white-space:normal;font-weight:500;text-align:left;line-height:1.35}
+#hud .gexBadge .gexTip{display:none;position:absolute;top:calc(100% + 10px);left:50%;transform:translateX(-50%);width:min(240px,calc(100vw - 32px));padding:10px 12px;border-radius:14px;background:#1a1230;color:#fff;border:1px solid rgba(255,255,255,.22);box-shadow:0 18px 42px rgba(0,0,0,.55);z-index:90;white-space:normal;font-weight:500;text-align:left;line-height:1.35}
 #hud .gexBadge .gexTip:before{content:"";position:absolute;top:-6px;left:50%;width:12px;height:12px;margin-left:-6px;background:#1a1230;border-left:1px solid rgba(255,255,255,.22);border-top:1px solid rgba(255,255,255,.22);transform:rotate(45deg);border-radius:2px}
 #hud .gexBadge:hover .gexTip,#hud .gexBadge:focus-within .gexTip{display:block}
 #hud .gexBadge .gexTipTit{display:block;font-size:12.5px;font-weight:600;color:#fff;margin:0}
+#hud .gexBadge .gexTipWhen{display:block;margin-top:7px;padding-top:6px;border-top:1px solid rgba(255,255,255,.16);font-size:10.5px;font-weight:500;line-height:1.45;letter-spacing:.1px;color:rgba(255,255,255,.78)}
+#hud .gexBadge .gexTipLine{display:block;white-space:nowrap;font-variant-numeric:tabular-nums}
 </style>
 <script>
 (function(){
   var badge=document.getElementById("tlGexBadge");
   var tip=document.getElementById("tlGexTip");
   if(!badge||!tip)return;
+  function fmtCuando(iso, ahora){
+    var MESES=["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
+    if(!iso)return "sin dato";
+    var d=new Date(iso), ref=ahora?new Date(ahora):new Date();
+    if(isNaN(d.getTime()))return "sin dato";
+    if(isNaN(ref.getTime()))ref=new Date();
+    var h=d.getHours(), mi=d.getMinutes(), ap=h<12?"a. m.":"p. m.", h12=h%12||12;
+    var hm=h12+":"+(mi<10?"0":"")+mi+" "+ap;
+    if(d.getFullYear()===ref.getFullYear()&&d.getMonth()===ref.getMonth()&&d.getDate()===ref.getDate())return "hoy "+hm;
+    var dia=d.getDate()+" "+MESES[d.getMonth()];
+    if(d.getFullYear()!==ref.getFullYear())dia+=" "+d.getFullYear();
+    return dia+", "+hm;
+  }
   var STATES={
     rango:{cls:"gex-rango",sign:"GEX +",label:"Día de rango",title:"GEX + · Día de rango",tip:"Gamma neta positiva en QQQ: el día tiende a quedarse en rango."},
     expansion:{cls:"gex-expansion",sign:"GEX −",label:"Día de expansión",title:"GEX − · Día de expansión",tip:"Gamma neta negativa en QQQ: el día tiende a expandirse."},
@@ -7230,12 +7245,20 @@ window.__tlPropia={open,close,syncSize};
     badge.setAttribute("aria-label",s.title);
     tip.querySelector(".gexTipTit").textContent=s.tip;
   }
+  function pintarCuando(j){
+    var signo=tip.querySelector('[data-k="signo"]');
+    var muros=tip.querySelector('[data-k="muros"]');
+    var w=j&&j.walls;
+    if(signo)signo.textContent="Signo · "+fmtCuando(j&&j.at);
+    if(muros)muros.textContent="Muros · "+fmtCuando(w&&w.at);
+  }
   function tick(){
     fetch("/api/gex",{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).then(function(j){
       if(!j)return;
       if(j.signo==="+")apply("rango");
       else if(j.signo==="-")apply("expansion");
       else apply("off");
+      pintarCuando(j);
     }).catch(function(){});
   }
   apply("off");

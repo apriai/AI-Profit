@@ -10,6 +10,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.0] — 2026-11-30
+### Agregado
+- **Hora del dato en la pastilla del GEX.** Al pasar el cursor (o el foco) sobre «GEX + · Día de rango» o «GEX − · Día de expansión», el globo muestra en letra pequeña cuándo se actualizó el signo (`at`) y cuándo los muros (`walls.at`). Si es de hoy dice «hoy 12:39 p. m.»; si no, «26 nov, 12:39 p. m.». Sin dato dice «sin dato».
+### Notas
+- La pastilla no cambia de color, forma ni tamaño. El globo sigue en violeta (`#1a1230`) y queda a 240 px para que la hora quepa en una línea. No se toca la barra de la mascota ni las órdenes.
+
 ## [0.12.0] — 2026-11-29
 ### Agregado
 - **Profito para Mac** (`Profito-Mac.pkg`). Doble clic, Continuar e Instalar: deja `Profito.app` en Aplicaciones y un acceso **Profito** en el Escritorio. Al abrirlo se encienden TradingView (puerto 9222, solo si aún no escuchaba) y el servidor. La granja se abre en su propia ventana, sin barra de direcciones ni pestañas: Chrome, Edge o Brave con `--app` y el perfil `~/Library/Application Support/Profito/navegador`, igual que en Windows. Si no hay ninguno de esos, se abre el navegador de siempre. Si TradingView Desktop no está instalado, un aviso ofrece bajarlo. No queda una ventana de Terminal. El instalador no abre la app solo. No se envían órdenes al instalar, al abrir ni al cerrar.
