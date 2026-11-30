@@ -40,6 +40,7 @@ reportes/
 backups/
 # Registros
 *.log
+gex-top5.jsonl
 # Marcador de la guía INSTALAR-CON-GROKBOT (solo en la PC de quien instala)
 profito-guia.json
 # Herramientas portatiles (cada PC tiene las suyas)

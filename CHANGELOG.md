@@ -10,6 +10,20 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.7] — 2026-11-30
+### Agregado
+- **«Gex - Put/Call Walls»: Top GEX 2.** Para cada ETF (QQQ y SPY por separado) el Top GEX sigue siendo el strike con mayor |call GEX + put GEX|. Top GEX 2 es el segundo strike con esa misma cuenta, y solo se muestra si su |GEX| es al menos el 80 % del primero. El 80 % es `UMBRAL_TOP2` en el motor y el input «Top GEX 2 min ratio» del Pine (los dos arrancan en 0.80).
+- **Línea propia.** Top GEX 2 nunca es el mismo strike que Top GEX 1, así que no se junta con él y no lleva ⚡ entre los dos. Se dibuja aparte: zona a la mitad del «Fixed: ± points» (el defecto sigue en 9, igual que las otras líneas), línea punteada y más tenue del color del Top (violeta en QQQ, amarillo en SPY). La etiqueta dice «NQ Top GEX 2 (−) · 83 %» o «SPY Top GEX 2 (+) · 83 %» (el signo del GEX neto en ese strike, y el porcentaje del primero, redondeado), más el precio y el strike, y sin emoji.
+- **Signo del neto.** Top GEX y Top GEX 2, de QQQ y de SPY, muestran `(+)` si call GEX + put GEX en ese strike es positivo y `(−)` si es negativo. Si el nivel se suma a un muro, el texto queda « + Top GEX (+)» o « + Top GEX 2 (−)». El signo viaja en `gex-niveles.json` y en los inputs del Pine (`1`, `-1` o `0`). Un `0`, o un guardado viejo que no trae la clave, no pinta paréntesis. El color, el estilo, el 80 % y el corte de 30 minutos no cambian. `gex.log` y `gex-top5.jsonl` anotan el signo.
+- **Mismo strike que un muro.** Si Top GEX 2 cae exactamente en Call Wall, Put Wall, Call Wall 2 o Put Wall 2, no hay otra línea: a esa etiqueta se le añade « + Top GEX 2 (−)» y el ⚡. El bit nuevo es el 32 (los bits 1, 2, 4, 8 y 16 no cambian; un guardado de 0 a 31 sigue valiendo).
+- **Live y Fixed.** La granja escribe el strike, el porcentaje y, en cada corte de 30 minutos, el precio fijo «NQ: QQQ Top GEX 2» y «NQ: SPY Top GEX 2». Se quedan quietos hasta el corte siguiente, como el resto.
+- **Registro.** En cada corte (y en cada recálculo) `gex.log` anota el top 5 de |GEX| de QQQ y de SPY, con el GEX, el % del #1, y si Top GEX 2 se muestra o se oculta y por qué. Lo mismo queda en `gex-top5.jsonl`, junto a `gex.log`, para poder contar después cuántas veces el #2 llega al 80 %.
+### Cambiado
+- El Pine de «Gex - Put/Call Walls» sube a la versión 6 del manifiesto para que TradingView suelte la copia vieja y cargue esta.
+### Notas
+- Las líneas que ya había (Call Wall, Put Wall, Top GEX, Wall 2, Zero Gamma y sus ⚡) se ven igual cuando Top GEX 2 no cae encima. No cambia las órdenes.
+- En `motor/Granja-de-Cuentas-v2.html` solo cambia el texto de respaldo de la versión, `v0.13.7`.
+
 ## [0.13.6] — 2026-11-30
 ### Cambiado
 - **La pastilla del GEX vuelve a decir «GEX + · Día de rango» o «GEX − · Día de expansión».** El texto visible ya no dice SPY. El signo y el color siguen saliendo del GEX neto de SPY 0DTE. El globo sigue mostrando SPY 0DTE, QQQ 0DTE y GEX Total, cada uno con su signo, y la hora.
