@@ -71,6 +71,9 @@ export const INPUTS = [
   // Top GEX 2, al final: un Pine viejo no tiene estos nombres y no se escriben.
   ['QQQ Top GEX 2', 'qqqTop2'], ['QQQ Top GEX 2 %', 'qqqTop2Pct'],
   ['SPY Top GEX 2', 'spyTop2'], ['SPY Top GEX 2 %', 'spyTop2Pct'],
+  // 1 = neto positivo, −1 = neto negativo, 0 = sin signo (un Pine o un guardado viejo).
+  ['QQQ Top GEX sign', 'qqqTopSign'], ['QQQ Top GEX 2 sign', 'qqqTop2Sign'],
+  ['SPY Top GEX sign', 'spyTopSign'], ['SPY Top GEX 2 sign', 'spyTop2Sign'],
 ];
 // Everything after the original 8 is optional: if the chart's Pine has no input with that name it is skipped
 // (never written to an in_N guess). Keep this count in sync with the original 8 above.
@@ -260,6 +263,18 @@ export function zeroGamma(contratos, spot, r = R) {
 
 function netoGex(x) { return (x && x.call || 0) + (x && x.put || 0); }
 function absNeto(x) { return Math.abs(netoGex(x)); }
+// 1 positivo, −1 negativo, 0 si el neto es 0 o no hay strike. El 0 no pinta paréntesis.
+export function signoNumero(gex) {
+  if (gex > 0) return 1;
+  if (gex < 0) return -1;
+  return 0;
+}
+export function signoMarca(codigo) {
+  if (codigo > 0) return '+';
+  if (codigo < 0) return '-';
+  if (codigo === 0) return '0';
+  return '—';
+}
 
 // 2.º mayor con el mismo desempate que `mejor` (el primero que se insertó gana el empate). Se salta el #1.
 function segundoPor(mapa, valor, k1) {
@@ -285,7 +300,8 @@ function top5De(mapa) {
     }
     if (k == null || !(v > 0)) break;
     usados.add(k);
-    filas.push({ n: filas.length + 1, strike: k, gex: Math.round(netoGex(mapa.get(k)) * 100) / 100, abs: v });
+    const neto = netoGex(mapa.get(k));
+    filas.push({ n: filas.length + 1, strike: k, gex: Math.round(neto * 100) / 100, abs: v, signo: signoMarca(signoNumero(neto)) });
   }
   const base = filas.length ? filas[0].abs : 0;
   return filas.map(row => ({
@@ -294,6 +310,7 @@ function top5De(mapa) {
     gex: row.gex,
     pct: base > 0 ? Math.round(100 * row.abs / base) : 0,
     ratio: base > 0 ? Math.round((row.abs / base) * 10000) / 10000 : 0,
+    signo: row.signo,
   }));
 }
 
@@ -326,22 +343,29 @@ export function evaluarTop2(mapa, top, call, put, call2, put2, umbralTop2 = UMBR
   const merge = pasa ? mergeTop2(k2, call, put, call2, put2) : null;
   const um = Math.round(umbral * 100);
   const pctTxt = ratio == null ? null : (Math.round(ratio * 10000) / 100).toFixed(2);
+  const neto2 = k2 != null ? netoGex(mapa.get(k2)) : null;
+  const signo2 = signoMarca(signoNumero(neto2));
   let texto;
   if (k2 == null) texto = 'oculto: no hay segundo strike';
-  else if (!pasa) texto = `oculto: el #2 (${k2}) es ${pctTxt}% del #1, bajo el ${um}%`;
-  else if (merge) texto = `mostrado ${pct}% en ${merge} (strike ${k2}): una línea, + Top GEX 2 y ⚡`;
-  else texto = `mostrado ${pct}% strike ${k2}: línea propia`;
+  else if (!pasa) texto = `oculto: el #2 (${k2}) es ${pctTxt}% del #1, bajo el ${um}% signo ${signo2}`;
+  else if (merge) texto = `mostrado ${pct}% en ${merge} (strike ${k2}): una línea, + Top GEX 2 y ⚡ signo ${signo2}`;
+  else texto = `mostrado ${pct}% strike ${k2}: línea propia signo ${signo2}`;
+  const netoTop = top != null && mapa.has(top) ? netoGex(mapa.get(top)) : 0;
   return {
+    topSign: signoNumero(netoTop),
     top2: pasa ? k2 : null,
     top2Pct: pasa && pct != null ? pct : 0,
+    // El input del signo del #2 solo va si la línea se publica. Si no, 0 = sin paréntesis.
+    top2Sign: pasa ? signoNumero(neto2) : 0,
     top5,
     top2Info: {
       strike: k2,
-      gex: k2 != null ? Math.round(netoGex(mapa.get(k2)) * 100) / 100 : null,
+      gex: neto2 == null ? null : Math.round(neto2 * 100) / 100,
       pct,
       ratio: ratio == null ? null : Math.round(ratio * 10000) / 10000,
       mostrado: pasa,
       merge,
+      signo: k2 == null ? null : signo2,
       texto,
       umbral,
     },
@@ -353,7 +377,9 @@ function sinTop2() {
     top2: null,
     top2Pct: 0,
     top5: [],
-    top2Info: { strike: null, gex: null, pct: null, ratio: null, mostrado: false, merge: null, texto: 'oculto: sin contratos', umbral: UMBRAL_TOP2 },
+    topSign: 0,
+    top2Sign: 0,
+    top2Info: { strike: null, gex: null, pct: null, ratio: null, mostrado: false, merge: null, signo: null, texto: 'oculto: sin contratos', umbral: UMBRAL_TOP2 },
   };
 }
 
@@ -404,8 +430,10 @@ export function nivelesEtf(json, ahora, r = R, claveVence, umbralTop2 = UMBRAL_T
     top,
     call2,
     put2,
+    topSign: top2Eval.topSign,
     top2: top2Eval.top2,
     top2Pct: top2Eval.top2Pct,
+    top2Sign: top2Eval.top2Sign,
     top5: top2Eval.top5,
     top2Info: top2Eval.top2Info,
     flags,
@@ -624,6 +652,12 @@ export async function bajarCotizacion(fetchImpl = globalThis.fetch) {
   } finally { clearTimeout(timer); }
 }
 
+function signoInput(v) {
+  const n = Number(v);
+  if (n > 0) return 1;
+  if (n < 0) return -1;
+  return 0;
+}
 export function valoresInputs(q, s) {
   const r2 = v => (v > 0 ? Math.round(v * 100) / 100 : 0);
   return {
@@ -635,6 +669,8 @@ export function valoresInputs(q, s) {
     qqqFlags: r2(q && q.flags), spyFlags: r2(s && s.flags),
     qqqTop2: r2(q && q.top2), qqqTop2Pct: r2(q && q.top2Pct),
     spyTop2: r2(s && s.top2), spyTop2Pct: r2(s && s.top2Pct),
+    qqqTopSign: signoInput(q && q.topSign), qqqTop2Sign: signoInput(q && q.top2Sign),
+    spyTopSign: signoInput(s && s.topSign), spyTop2Sign: signoInput(s && s.top2Sign),
   };
 }
 
@@ -777,7 +813,7 @@ export function lineaWalls(r) {
   if (r.error && r.qqqMs == null) return `${cab} error: ${r.error}`;
   const q = r.qqq || {}; const s = r.spy || {};
   const t = `descarga QQQ ${r.qqqMs} ms · SPY ${r.spyMs} ms · cálculo ${r.calculoMs} ms (zero γ ${r.zgMs} ms) · aplicar ${r.aplicarMs == null ? '—' : r.aplicarMs + ' ms'} · total ${r.totalMs} ms`;
-  const niv = `QQQ ${n2(q.spot)} call ${n2(q.call)} put ${n2(q.put)} top ${n2(q.top)} zg ${n2(q.zeroGamma)} (${q.contratos || 0}) · SPY ${n2(s.spot)} call ${n2(s.call)} put ${n2(s.put)} top ${n2(s.top)} zg ${n2(s.zeroGamma)} (${s.contratos || 0}) · call2/put2 QQQ ${n2(q.call2)}/${n2(q.put2)} SPY ${n2(s.call2)}/${n2(s.put2)} · ⚡ QQQ ${q.flags || 0} SPY ${s.flags || 0} · Top GEX 2 QQQ ${q.top2Info ? q.top2Info.texto : '—'} · Top GEX 2 SPY ${s.top2Info ? s.top2Info.texto : '—'}`;
+  const niv = `QQQ ${n2(q.spot)} call ${n2(q.call)} put ${n2(q.put)} top ${n2(q.top)} zg ${n2(q.zeroGamma)} (${q.contratos || 0}) · SPY ${n2(s.spot)} call ${n2(s.call)} put ${n2(s.put)} top ${n2(s.top)} zg ${n2(s.zeroGamma)} (${s.contratos || 0}) · call2/put2 QQQ ${n2(q.call2)}/${n2(q.put2)} SPY ${n2(s.call2)}/${n2(s.put2)} · ⚡ QQQ ${q.flags || 0} SPY ${s.flags || 0} · Top GEX 2 QQQ ${q.top2Info ? q.top2Info.texto : '—'} · Top GEX 2 SPY ${s.top2Info ? s.top2Info.texto : '—'} · signo top QQQ ${signoMarca(q.topSign)} SPY ${signoMarca(s.topSign)}`;
   const fijo = r.nq > 0 ? ` · NQ ${n2(r.nq)} fijo` : '';
   return `${cab} ${t} · ${niv}${fijo}${textoRatio(r.ratio)}${r.error ? ` · error: ${r.error}` : r.nota ? ` · ${r.nota}` : ''}`;
 }
@@ -816,7 +852,7 @@ export function textoTop5(sym, niv) {
   const info = (niv && niv.top2Info) || { texto: 'oculto: sin datos' };
   const filas = (niv && niv.top5) || [];
   const lista = filas.length
-    ? filas.map(f => `#${f.n} ${f.strike} gex ${f.gex} ${f.pct}%`).join(' · ')
+    ? filas.map(f => `#${f.n} ${f.strike} gex ${f.gex} signo ${f.signo || '—'} ${f.pct}%`).join(' · ')
     : 'sin strikes';
   return `${sym} ${lista} · Top GEX 2 ${info.texto}`;
 }
@@ -831,10 +867,12 @@ export function registroTop5(r, umbral = UMBRAL_TOP2) {
         gex: info.gex == null ? null : info.gex,
         pct: info.pct == null ? null : info.pct,
         ratio: info.ratio == null ? null : info.ratio,
+        signo: info.signo == null ? null : info.signo,
         mostrado: !!info.mostrado,
         merge: info.merge || null,
         porque: info.texto || 'oculto: sin datos',
       },
+      topSigno: signoMarca(niv && niv.topSign),
     };
   };
   return { at: r.at, turno: r.turno || null, umbral, qqq: lado(r.qqq), spy: lado(r.spy) };
