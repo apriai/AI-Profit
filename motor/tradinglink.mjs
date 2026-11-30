@@ -21,6 +21,7 @@ import { anotarPuntos, cerrarSesion, cierreDesdeEjecuciones, roundTrips } from '
 import { leerEventosDesde, inicioDiaFarm } from './eventos-ventana.mjs';
 import { crearAlgoTv } from './pine-algo.mjs';
 import { manejar } from './rutas-api.mjs';
+import { leerStore, registroNuevaEval, pnlDiaCuenta, netoDeHistorial, lineaSinCoincidencia } from './sesion-saldo.mjs';
 const DIR = dataDir();
 console.log('datos:', DIR);
 const TV = TV_CLI;
@@ -76,6 +77,18 @@ async function pick(id) {
   if (!xy) return false; const [x, y] = xy.split(' '); await tv('ui', 'mouse', x, y); await sleep(2000); return true;
 }
 const listIds = async () => { await openList(); const t = await ev(`(()=>[...new Set((document.body.innerText.match(/\\bLF[EF]\\d{8,}\\b/g)||[]))].join(','))()`); await tv('ui', 'keyboard', 'Escape'); await sleep(300); return (t || '').split(',').filter(Boolean); };
+function sessionStartDe(c) {
+  const directo = c && c.sessionStart;
+  if (typeof directo === 'number' && Number.isFinite(directo)) return directo;
+  const id = c && c.id;
+  if (!id) return null;
+  try {
+    const store = leerStore(DIR);
+    const snap = store.cuentas && store.cuentas[id] && store.cuentas[id][tradingDay()];
+    if (snap && typeof snap.balance === 'number' && Number.isFinite(snap.balance)) return snap.balance;
+  } catch {}
+  return null;
+}
 function save(c) {
   const g = k => { const r = c.f.find(x => x[0] === k); return r ? num(r[1]) : null; };
   state.accounts[c.id] = { id: c.id, type: typeOf(c.id), balance: g('Account Balance'), equity: g('Equity'), profit: g('Profit'), readAt: new Date().toISOString() };
@@ -83,15 +96,23 @@ function save(c) {
   if (a.balance != null) {
     const s = sod.accounts[c.id];
     // cambio de día: se conservan peak y breachedAt (quema pegajosa; −$600 + −$600 en 2 días = −$1,200 → quemada)
-    // cuenta de evaluación (también un nombre sin prefijo) vista por primera vez en una granja que ya tenía cuentas: empieza el día en el saldo del plan, no en la primera lectura. Instalación nueva (sod vacío): se mantiene la primera lectura.
+    // cuenta de evaluación vista por primera vez en una granja que ya tenía cuentas: el día empieza en el saldo de sesión del bróker; si no viene, en esta primera lectura (P&L del día 0 hasta que se mueva). No se usa el saldo del plan. Instalación nueva (sod vacío): se mantiene la primera lectura.
     const planAhora = rulesOf(c.id, { balance: a.balance, equity: a.equity, peak: s && s.peak, inicio: s && s.inicio, lastBal: a.balance, planSaldo: s && s.planSaldo });
     const nuevaEval = !s && typeOf(c.id) === 'eval' && Object.keys(sod.accounts).length > 0;
-    if (!s || s.day !== day) sod.accounts[c.id] = nuevaEval ? { day, bal: planAhora.start, inicio: planAhora.start, planSaldo: planAhora.size, plan: planAhora.size, lastBal: a.balance } : { ...(s || {}), ...(s && s.lastBal != null && !fueraDeSesion() ? { peak: Math.max(planAhora.start, s.peak ?? 0, s.lastBal) } : {}), day, bal: s && s.lastBal != null ? s.lastBal : a.balance, lastBal: a.balance, ...(s && s.day && s.lastBal != null && s.bal != null ? { prev: { day: s.day, pnl: netoSesionGuardado(s.day, c.id) ?? Math.round((s.lastBal - s.bal) * 100) / 100 } } : {}) };
+    if (!s || s.day !== day) {
+      if (nuevaEval) {
+        const reg = registroNuevaEval({ day, balance: a.balance, sessionStart: sessionStartDe(c), planStart: planAhora.start, plan: planAhora.size });
+        sod.accounts[c.id] = { day: reg.day, bal: reg.bal, inicio: reg.inicio, planSaldo: reg.planSaldo, plan: reg.plan, lastBal: reg.lastBal, sesionFuente: reg.sesionFuente, sesionFiable: reg.sesionFiable };
+      } else sod.accounts[c.id] = { ...(s || {}), ...(s && s.lastBal != null && !fueraDeSesion() ? { peak: Math.max(planAhora.start, s.peak ?? 0, s.lastBal) } : {}), day, bal: s && s.lastBal != null ? s.lastBal : a.balance, lastBal: a.balance, ...(s && s.day && s.lastBal != null && s.bal != null ? { prev: { day: s.day, pnl: netoSesionGuardado(s.day, c.id) ?? Math.round((s.lastBal - s.bal) * 100) / 100 } } : {}) };
+    }
     else s.lastBal = a.balance;
     sod.accounts[c.id].readAt = a.readAt;
     sod.accounts[c.id].lastAt = a.readAt;
     sod.accounts[c.id].type = a.type;
-    a.startOfDay = sod.accounts[c.id].bal; a.dayPnl = pnlDelDia(c.id, a.balance, a.startOfDay); a.tradingDay = day; applyPlan(a);
+    a.startOfDay = sod.accounts[c.id].bal; a.dayPnl = pnlDelDia(c.id, a.balance, a.startOfDay); a.tradingDay = day;
+    if (sod.accounts[c.id].sesionFuente) a.sesionFuente = sod.accounts[c.id].sesionFuente;
+    if (sod.accounts[c.id].sesionFiable != null) a.sesionFiable = !!sod.accounts[c.id].sesionFiable;
+    applyPlan(a);
     sod.daily[day] = Math.round(Object.values(state.accounts).filter(x => x.tradingDay === day && x.dayPnl != null).reduce((t, x) => t + x.dayPnl, 0) * 100) / 100;
     try { fs.writeFileSync(SOD_FILE, JSON.stringify(sod, null, 2)); } catch {}
     state.daily = sod.daily;
@@ -142,7 +163,7 @@ async function cycle() {
     if (full && (r.busy || r.visible || r.aborted)) console.log(new Date().toLocaleTimeString(), 'lectura completa ' + (r.aborted ? 'cortada (TradingView pasó a primer plano)' : 'saltada: ' + (r.busy ? 'posición/orden abierta' : 'TradingView en primer plano')) + ' · reintento en 5 min'); // con posicion/orden (r.busy) no cambia de cuenta y se reintenta en 5 min
     if (r.busy || colchon.status().state === 'running' || acctGuard.testActive) lastBusy = Date.now();
     for (const a of r.accounts) if (debeGuardarSaldo(a))
-      save({ id: a.name, f: [['Account Balance', String(a.balance)], ['Equity', String(a.equity ?? a.balance)], ['Profit', String(a.profit ?? 0)]] });
+      save({ id: a.name, sessionStart: typeof a.sessionStartBalance === 'number' ? a.sessionStartBalance : (typeof a.sessionStart === 'number' ? a.sessionStart : null), f: [['Account Balance', String(a.balance)], ['Equity', String(a.equity ?? a.balance)], ['Profit', String(a.profit ?? 0)]] });
     // la granja refleja SOLO las cuentas que TradingView tiene ahora (accountsMetainfo); se borran las que ya no existen
     if (Array.isArray(r.live) && r.live.length) { state.live = r.live.map(a => a.name); for (const k of Object.keys(state.accounts)) if (!state.live.includes(k)) { console.log('cuenta ya no está en TradingView, se quita:', k); const previa = state.accounts[k]; delete state.accounts[k]; if (tipoDe(previa || { id: k }) !== 'funded' && sod.accounts[k] && !sod.accounts[k].gone) { sod.accounts[k].gone = new Date().toISOString(); try { fs.writeFileSync(SOD_FILE, JSON.stringify(sod, null, 2)); } catch {} } } for (const id of state.live) if (sod.accounts[id] && sod.accounts[id].gone) delete sod.accounts[id].gone; rellenar(state.live); }
     state.updated = new Date().toISOString(); state.error = null;
@@ -183,19 +204,24 @@ function tradesFarm(dia, desdeMs) { let L = []; try { L = conPnlExacto(leerEvent
 const HDIR = path.join(DIR, 'historial');
 const hKey = t => `${t.at}|${t.direccion}|${t.tamano}`;
 function histLeer(dia) { try { return JSON.parse(fs.readFileSync(path.join(HDIR, `${dia}.json`), 'utf8')); } catch { return null; } }
+const sinNetoAvisado = new Set();
+function avisarSinNeto(dia, id, n) {
+  const k = `${dia}|${id}`;
+  if (sinNetoAvisado.has(k)) return;
+  sinNetoAvisado.add(k);
+  const linea = lineaSinCoincidencia(id, dia, n);
+  if (!linea) return;
+  console.log(linea);
+  try { fs.appendFileSync(path.join(DIR, 'listo-hoy.log'), linea + '\n'); } catch {}
+}
 function netoSesionGuardado(dia, id) {
-  const h = histLeer(dia); if (!h || !h.cuentas) return null;
-  const keys = Object.keys(h.cuentas); if (!keys.length) return null;
-  let elegidas = keys;
-  if (id) { const m = maskId(id); const hit = keys.filter(k => k === id || k === m); if (hit.length) elegidas = hit; else if (keys.length !== 1) return null; }
-  const trades = elegidas.flatMap(k => (h.cuentas[k] && h.cuentas[k].trades) || []); if (!trades.length) return null;
-  const ses = cerrarSesion(trades, {}); return typeof ses.neto === 'number' ? ses.neto : null;
+  const h = histLeer(dia);
+  const r = netoDeHistorial(h, id, trades => cerrarSesion(trades, {}));
+  if (id && h && h.cuentas && Object.keys(h.cuentas).length && r.coincide === false) avisarSinNeto(dia, id, r.claves);
+  return r.neto;
 }
 function pnlDelDia(id, balance, inicioLectura) {
-  const n = netoSesionGuardado(tradingDay(), id);
-  if (n != null) return n;
-  if (typeof balance === 'number' && typeof inicioLectura === 'number') return Math.round((balance - inicioLectura) * 100) / 100;
-  return null;
+  return pnlDiaCuenta(netoSesionGuardado(tradingDay(), id), balance, inicioLectura);
 }
 function publicarDia(dia, id, neto) {
   if (typeof neto !== 'number') return;
