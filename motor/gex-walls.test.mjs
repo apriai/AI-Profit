@@ -460,7 +460,19 @@ assert.match(server, /gexWalls\.prender\(\)/);
   assert.doesNotMatch(pineTxt, /\t/);
   // El manifiesto sube de versión: con la misma versión el instalador no reinstala el Pine (plan «nada»).
   const man2 = JSON.parse(fs.readFileSync(new URL('./pine/manifest.json', import.meta.url), 'utf8'));
-  assert.ok(Number(man2.find(m => m.nombre === GEX_WALLS_NOMBRE).version) >= 2);
+  assert.ok(Number(man2.find(m => m.nombre === GEX_WALLS_NOMBRE).version) >= 3);
+  // Empates del mismo ETF, un solo texto con +. El orden de los input.* no cambia (sigue en 54).
+  assert.match(pineTxt, /sameLvl\(float a, float b\) =>\n\s+a > 0 and b > 0 and a == b/);
+  assert.match(pineTxt, /w2txt\(bool onCall, bool onPut\) =>\n\s+onCall and onPut \? " \+ Call \+ Put Wall 2" : onCall \? " \+ Call Wall 2" : onPut \? " \+ Put Wall 2" : ""/);
+  assert.match(pineTxt, /"NQ Call \+ Put Wall"/);
+  assert.match(pineTxt, /"SPY Call \+ Put Wall"/);
+  assert.match(pineTxt, /" \+ Top GEX"/);
+  assert.match(pineTxt, /"NQ Call \+ Put Wall 2"/);
+  assert.match(pineTxt, /"SPY Call \+ Put Wall 2"/);
+  assert.match(pineTxt, /qW2put = qW2same and hasBit\(qqqFlg, 16\) and not hasBit\(qqqFlg, 8\)/);
+  assert.match(pineTxt, /showQPW {2}= not qCW_PW/);
+  assert.match(pineTxt, /showSPW {2}= not sCW_PW/);
+  assert.doesNotMatch(pineTxt, /Call\/Put/);
 
   // ── INPUTS ──
   assert.equal(INPUTS_BASE, 8);
@@ -478,14 +490,14 @@ assert.match(server, /gexWalls\.prender\(\)/);
   assert.ok(Math.abs(rq.zeroGamma - 651.8584498240639) < 1e-6);
   assert.ok(Math.abs(rs.zeroGamma - 735.6963268949888) < 1e-6);
   // Wall 2 y ⚡ con esos datos.
-  assert.deepEqual([rq.call2, rq.put2, rq.flags], [null, 660, 16]); // 660: call2 y put2 empatan, queda el put
-  assert.deepEqual([rs.call2, rs.put2, rs.flags], [735, null, 1]);  // put #2 = 730 = Call Wall → ⚡ en el Call Wall
+  assert.deepEqual([rq.call2, rq.put2, rq.flags], [660, 660, 16]); // 660: los dos Wall 2; el put es el color (bit 16)
+  assert.deepEqual([rs.call2, rs.put2, rs.flags], [735, 730, 1]);  // put #2 = 730 = Call Wall → la etiqueta nombra Put Wall 2
   assert.ok(Math.abs(rs.call2 - rs.zeroGamma) < 1, 'Zero Gamma no cuenta: Call Wall 2 a 0.70 del Zero Gamma sigue saliendo');
   assert.equal(aNq(660, 26779, 650.62), 27165);
   assert.equal(aNq(735, 26779, 728.32), 27024.5);
   assert.deepEqual(valoresInputs(rq, rs), {
-    qqqCall: 650, qqqPut: 650, qqqTop: 640, qqqZG: 651.86, qqqCall2: 0, qqqPut2: 660, qqqFlags: 16,
-    spyCall: 730, spyPut: 727, spyTop: 727, spyZG: 735.7, spyCall2: 735, spyPut2: 0, spyFlags: 1,
+    qqqCall: 650, qqqPut: 650, qqqTop: 640, qqqZG: 651.86, qqqCall2: 660, qqqPut2: 660, qqqFlags: 16,
+    spyCall: 730, spyPut: 727, spyTop: 727, spyZG: 735.7, spyCall2: 735, spyPut2: 730, spyFlags: 1,
   });
 
   // ── Cadenas sintéticas: filas [strike, OI calls, OI puts], gamma fija → el GEX es proporcional al OI ──
@@ -516,18 +528,18 @@ assert.match(server, /gexWalls\.prender\(\)/);
   assert.deepEqual(w(niv2([...BASE, [102, 0, 700]])), [null, null, 0]); // put a 2 del Call Wall/Top
   assert.deepEqual(w(niv2([...BASE, [103, 0, 700]])), [null, 103, 0]);
   assert.deepEqual(w(niv2([...BASE, [91, 700, 0]])), [null, null, 0]); // a 1 del Put Wall: pegado, sin ⚡
-  // Mismo strike que un nivel dibujado → no hay línea nueva y ese nivel lleva ⚡ (1 call wall, 2 put wall, 4 top).
-  assert.deepEqual(w(niv2([...BASE, [90, 700, 0]])), [null, null, 2]);          // call #2 = Put Wall
-  assert.deepEqual(w(niv2([[100, 1000, 0], [90, 0, 900], [100, 0, 700]])), [null, null, 1]); // put #2 = Call Wall
-  assert.deepEqual(w(niv2([[100, 1000, 0], [98, 0, 900], [100, 0, 700]])), [null, null, 1]); // solo el nivel EXACTO lleva ⚡ (Put Wall a 2 strikes: no)
-  assert.deepEqual(w(niv2([[100, 1000, 950], [90, 0, 500], [120, 100, 0]])), [null, null, 4]); // put #2 = Top GEX (≠ paredes)
+  // Mismo strike que un nivel dibujado: se publica el strike (la etiqueta lo nombra) y el Pine no dibuja otra línea.
+  assert.deepEqual(w(niv2([...BASE, [90, 700, 0]])), [90, null, 2]);          // call #2 = Put Wall
+  assert.deepEqual(w(niv2([[100, 1000, 0], [90, 0, 900], [100, 0, 700]])), [null, 100, 1]); // put #2 = Call Wall
+  assert.deepEqual(w(niv2([[100, 1000, 0], [98, 0, 900], [100, 0, 700]])), [null, 100, 1]); // solo el nivel EXACTO (Put Wall a 2 strikes: no)
+  assert.deepEqual(w(niv2([[100, 1000, 950], [90, 0, 500], [120, 100, 0]])), [null, 90, 4]); // put #2 = Top GEX (≠ paredes)
   assert.equal(niv2([[100, 1000, 950], [90, 0, 500], [120, 100, 0]]).top, 90);
-  assert.deepEqual(w(niv2([[100, 1000, 800], [90, 700, 900]])), [null, null, 7]); // call #2 = Put Wall, put #2 = Call Wall = Top
+  assert.deepEqual(w(niv2([[100, 1000, 800], [90, 700, 900]])), [90, 100, 7]); // call #2 = Put Wall, put #2 = Call Wall = Top
   assert.deepEqual(w(niv2([...BASE, [90, 400, 0]])), [null, null, 0]); // mismo strike pero <50 %: no es doble fuerza
-  // Empate call2 == put2 (mismo strike): sobrevive el de mayor |GEX|, con ⚡; si empatan exacto, el call.
-  assert.deepEqual(w(niv2([...BASE, [130, 600, 800]])), [null, 130, 16]);
-  assert.deepEqual(w(niv2([...BASE, [130, 900, 600]])), [130, null, 8]);
-  assert.deepEqual(w(niv2([...BASE, [130, 800, 800]])), [130, null, 8]);
+  // Empate call2 == put2 apartado de los niveles: se quedan los dos. Bit 16 = put más fuerte; empate exacto = call (bit 8).
+  assert.deepEqual(w(niv2([...BASE, [130, 600, 800]])), [130, 130, 16]);
+  assert.deepEqual(w(niv2([...BASE, [130, 900, 600]])), [130, 130, 8]);
+  assert.deepEqual(w(niv2([...BASE, [130, 800, 800]])), [130, 130, 8]);
   // Sin candidato → null/0 (y ningún ⚡). Cadena vacía, un solo strike, un lado sin GEX, valores basura.
   assert.deepEqual(w(niv2([[100, 1000, 1000]])), [null, null, 0]);
   assert.deepEqual(w(niv2(BASE)), [null, null, 0]);
@@ -561,11 +573,32 @@ assert.match(server, /gexWalls\.prender\(\)/);
     const arg = (f) => { let k = null, v = -Infinity; for (const [s2, x] of mapa) { const y = f(x); if (y > v) { v = y; k = s2; } } return k; };
     assert.equal(r.call, arg(x => x.call)); assert.equal(r.put, arg(x => Math.abs(x.put))); assert.equal(r.top, arg(x => Math.abs(x.call + x.put)));
     const occ = [r.call, r.put, r.top];
-    if (r.call2 != null) { conW2++; assert.ok(occ.every(o => Math.abs(r.call2 - o) > 2)); const g = mapa.get(r.call2).call; assert.ok(g > 0 && g >= 0.5 * mapa.get(r.call).call); }
-    if (r.put2 != null) { conW2++; assert.ok(occ.every(o => Math.abs(r.put2 - o) > 2)); const g = Math.abs(mapa.get(r.put2).put); assert.ok(g > 0 && g >= 0.5 * Math.abs(mapa.get(r.put).put)); }
-    assert.ok(r.call2 == null || r.put2 == null || r.call2 !== r.put2, 'nunca dos Wall 2 en el mismo strike');
+    const encima = (k) => occ.some(o => o != null && o === k);
+    if (r.call2 != null) {
+      const g = mapa.get(r.call2).call;
+      assert.ok(g > 0 && g >= 0.5 * mapa.get(r.call).call, 'call2 cumple el 50 %');
+      if (encima(r.call2)) assert.notEqual(r.call2, r.call, 'Call Wall 2 no es el Call Wall');
+      else { conW2++; assert.ok(occ.every(o => o == null || Math.abs(r.call2 - o) > 2)); }
+    }
+    if (r.put2 != null) {
+      const g = Math.abs(mapa.get(r.put2).put);
+      assert.ok(g > 0 && g >= 0.5 * Math.abs(mapa.get(r.put).put), 'put2 cumple el 50 %');
+      if (encima(r.put2)) assert.notEqual(r.put2, r.put, 'Put Wall 2 no es el Put Wall');
+      else { conW2++; assert.ok(occ.every(o => o == null || Math.abs(r.put2 - o) > 2)); }
+    }
+    if (r.call2 != null && r.put2 != null && r.call2 === r.put2 && !encima(r.call2)) {
+      const x = mapa.get(r.call2);
+      const putGana = Math.abs(x.put) > x.call;
+      assert.equal(!!(r.flags & 16), putGana, 'bit 16 = put más fuerte');
+      assert.equal(!!(r.flags & 8), !putGana, 'bit 8 = call más fuerte o empate');
+    } else assert.equal(r.flags & 24, 0, 'bits 8 y 16 solo en el empate de Wall 2 apartado');
+    if (r.call2 != null && r.call2 === r.put) assert.ok(r.flags & 2);
+    if (r.call2 != null && r.call2 === r.top) assert.ok(r.flags & 4);
+    if (r.put2 != null && r.put2 === r.call) assert.ok(r.flags & 1);
+    if (r.put2 != null && r.put2 === r.top) assert.ok(r.flags & 4);
     assert.ok(Number.isInteger(r.flags) && r.flags >= 0 && r.flags <= 31);
-    if (r.flags & 8) assert.ok(r.call2 != null); if (r.flags & 16) assert.ok(r.put2 != null);
+    if (r.flags & 8) assert.ok(r.call2 != null && r.call2 === r.put2);
+    if (r.flags & 16) assert.ok(r.put2 != null && r.call2 === r.put2);
     assert.ok(!((r.flags & 8) && (r.flags & 16)));
     if (r.flags) conBolt++;
   }
@@ -585,7 +618,7 @@ assert.match(server, /gexWalls\.prender\(\)/);
   assert.equal(valoresInputs({ flags: undefined }, { flags: NaN }).spyFlags, 0);
   const bit = (n) => ({ 1: 'call wall', 2: 'put wall', 4: 'top', 8: 'call wall 2', 16: 'put wall 2' })[n];
   assert.deepEqual([1, 2, 4, 8, 16].map(bit), ['call wall', 'put wall', 'top', 'call wall 2', 'put wall 2']);
-  assert.match(lineaWalls({ at: '2026-11-30T15:00:00Z', turno: '2026-11-30 10:00', qqq: rq, spy: rs, qqqMs: 1, spyMs: 1, calculoMs: 1, zgMs: 1, totalMs: 1 }), /call2\/put2 QQQ —\/660 SPY 735\/— · ⚡ QQQ 16 SPY 1/);
+  assert.match(lineaWalls({ at: '2026-11-30T15:00:00Z', turno: '2026-11-30 10:00', qqq: rq, spy: rs, qqqMs: 1, spyMs: 1, calculoMs: 1, zgMs: 1, totalMs: 1 }), /call2\/put2 QQQ 660\/660 SPY 735\/730 · ⚡ QQQ 16 SPY 1/);
 
   // ── expresionAplicar contra un TradingView simulado ──
   const tvFalso = (tipos, { info = true, modo = 'Fixed NQ levels' } = {}) => {
@@ -605,7 +638,7 @@ assert.match(server, /gexWalls\.prender\(\)/);
     assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(r.aplicados, 15);
     const val = (n) => tv.ins.find(x => x.type !== 'color' && x.name === n).value;
     assert.equal(val('Mode'), 'Live ratio'); assert.equal(val('QQQ Call Wall'), 650); assert.equal(val('SPY Zero Gamma'), 735.7);
-    assert.equal(val('QQQ Put Wall 2'), 660); assert.equal(val('SPY Call Wall 2'), 735);
+    assert.equal(val('QQQ Call Wall 2'), 660); assert.equal(val('QQQ Put Wall 2'), 660); assert.equal(val('SPY Call Wall 2'), 735); assert.equal(val('SPY Put Wall 2'), 730);
     assert.equal(val('QQQ Double flags'), 16); assert.equal(val('SPY Double flags'), 1);
     assert.equal(val('NQ: QQQ Put Wall'), 0, 'los NQ fijos no se tocan'); assert.equal(val('NQ: QQQ Top GEX'), 0);
     assert.equal(tv.ins.length, 54); }

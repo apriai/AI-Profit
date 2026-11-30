@@ -164,6 +164,7 @@ function segundo(mapa, valor, k1, ocupados, paso = 1) {
 
 // v2 "double strength": the 2nd-biggest strike (>= 50% of #1, same test as segundo) sits on the EXACT same strike as a
 // level already drawn (Call Wall 1, Put Wall 1, Top GEX). Within 2 strikes but not equal does NOT count. Returns the strike or null.
+// That strike is written to the Wall 2 input (see nivelesEtf) so the label can name which Wall 2 landed there.
 function duplicado(mapa, valor, k1, ocupados) {
   if (k1 == null) return null;
   let k = null; let v = -Infinity;
@@ -178,12 +179,13 @@ function duplicado(mapa, valor, k1, ocupados) {
   return ocupados.some(n => n != null && n === k) ? k : null;
 }
 
-// If Call Wall 2 and Put Wall 2 land on the same strike, keep only the side with larger |GEX|.
-function desempateMismoStrike(mapa, call2, put2) {
-  if (call2 == null || put2 == null || call2 !== put2) return { call2, put2 };
+// Call Wall 2 and Put Wall 2 on the same strike are both kept. The Pine draws one
+// "Call + Put Wall 2" label and uses `fuerte` for the color: put only when |put GEX|
+// is strictly larger; a tie stays with the call (bit 16 vs bit 8).
+function mismoStrikeWall2(mapa, call2, put2) {
+  if (call2 == null || put2 == null || call2 !== put2) return null;
   const x = mapa.get(call2) || { call: 0, put: 0 };
-  if (Math.abs(x.put) > x.call) return { call2: null, put2 };
-  return { call2, put2: null };
+  return Math.abs(x.put) > x.call ? 'put' : 'call';
 }
 
 export function zeroGamma(contratos, spot, r = R) {
@@ -228,24 +230,33 @@ export function nivelesEtf(json, ahora, r = R, claveVence) {
   const ocupados = [call, put, top];
   const c2 = segundo(porStrike, x => x.call, call, ocupados);
   const p2 = segundo(porStrike, x => Math.abs(x.put), put, ocupados);
-  const w2 = desempateMismoStrike(porStrike, c2, p2);
+  // Exact overlap with a level already drawn is not a second line. Publish the strike anyway
+  // so the Pine can name it ("Call Wall + Put Wall 2") instead of only drawing ⚡.
+  const cDup = duplicado(porStrike, x => x.call, call, ocupados);
+  const pDup = duplicado(porStrike, x => Math.abs(x.put), put, ocupados);
+  const call2 = c2 != null ? c2 : cDup;
+  const put2 = p2 != null ? p2 : pDup;
   // v2 flags (bits): 1 call wall, 2 put wall, 4 top GEX, 8 call wall 2, 16 put wall 2.
+  // Bits 1/2/4 = a Wall 2 sits on that level. Bits 8/16 = Call Wall 2 and Put Wall 2 share a
+  // strike that is NOT already drawn; the bit is the stronger side's color (tie → call, bit 8).
   let flags = 0;
-  for (const k of [duplicado(porStrike, x => x.call, call, ocupados), duplicado(porStrike, x => Math.abs(x.put), put, ocupados)]) {
+  for (const k of [cDup, pDup]) {
     if (k == null) continue;
     if (k === call) flags |= 1;
     if (k === put) flags |= 2;
     if (k === top) flags |= 4;
   }
-  if (c2 != null && c2 === p2) flags |= (w2.call2 != null ? 8 : 16); // same-strike tie: the surviving Wall 2 is the doubled one
+  const fuerte = mismoStrikeWall2(porStrike, c2, p2);
+  if (fuerte === 'call') flags |= 8;
+  else if (fuerte === 'put') flags |= 16;
   return {
     spot,
     contratos: contratos.length,
     call,
     put,
     top,
-    call2: w2.call2,
-    put2: w2.put2,
+    call2,
+    put2,
     flags,
     ...(() => { const t = Date.now(); const zg = zeroGamma(contratos, spot, r); return { zeroGamma: zg, zgMs: Date.now() - t }; })(),
     vence,
