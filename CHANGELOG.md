@@ -10,6 +10,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.5] — 2026-11-30
+### Corregido
+- **«Listo por hoy» ya no se enciende con el P&L de otra cuenta ni con una fecha vieja.** El letrero usa el mismo P&L de sesión que la fila «P&L sesión» de esa planta, y solo si esa fecha es el día de la sesión en curso. Si todavía no hay un saldo de inicio de sesión fiable, no se muestra.
+- **El historial de una sola cuenta ya no se copia al resto.** Si el id o la máscara no coinciden, el neto guardado queda vacío. Esa búsqueda sin coincidencia se anota en `listo-hoy.log`.
+- **Una evaluación nueva no arranca el día en el saldo del plan.** Se usa el saldo de sesión del bróker; si no viene, la primera lectura del día. El P&L del día es 0 hasta que el saldo se mueva.
+- Al pasar el cursor por el letrero se ven el P&L y la fecha que lo encendieron. Cuando se prende o se apaga, `listo-hoy.log` guarda la cuenta, el P&L, la fecha, el día de la sesión, el límite y la fuente.
+### Notas
+- El letrero se ve igual. No cambia la granja, las plantas ni la barra de la mascota. No hay avisos nuevos. No cambia las órdenes.
+
 ## [0.13.4] — 2026-11-30
 ### Cambiado
 - **La pastilla del GEX usa SPY 0DTE.** El signo y el color («GEX + · SPY 0DTE» o «GEX − · SPY 0DTE») salen del GEX neto de SPY con los contratos del mismo vencimiento que las líneas del gráfico: el de hoy y, si hoy no hay 0DTE, el siguiente. La pastilla no cambia de tamaño, de lugar ni de color.

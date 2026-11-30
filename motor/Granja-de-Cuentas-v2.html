@@ -6236,6 +6236,40 @@ junto();addEventListener("resize",junto);addEventListener("load",junto);
     }
     return 0;
   }
+  function detalleSesion(cuenta) {
+    const id = String((cuenta && (cuenta.name || cuenta.id)) || "");
+    const s = id ? saldoDe(id) : null;
+    const hoy = diaSesion();
+    if (s && typeof s.sessionPnl === "number" && Number.isFinite(s.sessionPnl)) {
+      const fecha = s.dia || s.session || null;
+      return { pnl: s.sessionPnl, fecha, fuente: s.fuente || "sesion", fiable: s.fiable === true && fecha === hoy };
+    }
+    const bal = s && typeof s.balance === "number" ? s.balance : Number(cuenta && cuenta.bal);
+    if (Number.isFinite(bal)) {
+      const inicio = s && typeof s.sessionStartBalance === "number" ? s.sessionStartBalance : null;
+      if (typeof inicio === "number" && s && s.fiable === true) {
+        const fecha = s.dia || s.session || null;
+        const pnl = Math.round((bal - inicio) * 100) / 100;
+        return { pnl, fecha, fuente: s.fuente || "saldo", fiable: fecha === hoy };
+      }
+      return { pnl: 0, fecha: null, fuente: "sin-inicio", fiable: false };
+    }
+    const trades = root.__tlPnlTrades;
+    if (Array.isArray(trades) && id) {
+      const ses = netoSesion(trades, id, Date.now());
+      if (ses.n > 0) return { pnl: ses.neto, fecha: hoy, fuente: "trades", fiable: true };
+    }
+    return { pnl: 0, fecha: null, fuente: "vacio", fiable: false };
+  }
+  function listoPorHoy(cuenta, umbral) {
+    const det = detalleSesion(cuenta);
+    const pnl = pnlFila(cuenta);
+    const lim = Math.abs(Number(umbral));
+    const hoy = diaSesion();
+    const fecha = det.fecha || null;
+    const on = det.fiable === true && fecha === hoy && Number.isFinite(pnl) && Number.isFinite(lim) && pnl <= -lim;
+    return { on, pnl: Number.isFinite(pnl) ? pnl : null, fecha, dia: hoy, umbral: Number.isFinite(lim) ? lim : null, fuente: det.fuente || "", fiable: det.fiable === true };
+  }
   function guardarSesion(broker, archivo) {
     const map = root.__tlSesionSaldo || (root.__tlSesionSaldo = {});
     const dia = diaSesion();
@@ -6248,6 +6282,13 @@ junto();addEventListener("resize",junto);addEventListener("load",junto);
       if (typeof a.sessionStartBalance === "number") row.sessionStartBalance = a.sessionStartBalance;
       if (typeof a.sessionPnl === "number") row.sessionPnl = a.sessionPnl;
       else if (typeof row.balance === "number" && typeof row.sessionStartBalance === "number") row.sessionPnl = Math.round((row.balance - row.sessionStartBalance) * 100) / 100;
+      if (typeof a.session === "string") row.dia = a.session;
+      if (a.sessionFuente) row.fuente = String(a.sessionFuente);
+      if (typeof row.sessionPnl === "number") {
+        if (!row.dia) row.dia = dia;
+        if (!row.fuente) row.fuente = "broker";
+        row.fiable = a.sessionFiable === false ? false : true;
+      }
       map[id] = row;
     }
     const acc = (archivo && archivo.accounts) || {};
@@ -6262,12 +6303,16 @@ junto();addEventListener("resize",junto);addEventListener("load",junto);
       row.balance = bal;
       row.sessionStartBalance = a.startOfDay;
       row.sessionPnl = Math.round((bal - a.startOfDay) * 100) / 100;
+      row.dia = a.tradingDay || dia;
+      if (a.sesionFuente) row.fuente = String(a.sesionFuente);
+      else if (!row.fuente) row.fuente = "inicio-guardado";
+      row.fiable = a.sesionFiable === false ? false : true;
       map[id] = row;
     }
     root.__tlSesionSaldo = map;
     if (root.__tlRepintarFlor) root.__tlRepintarFlor();
   }
-  root.__tlSesion = { partesNY, inicioSesion, finSesion, diaSesion, mismaCuenta, netoSesion, pnlFila, guardarSesion };
+  root.__tlSesion = { partesNY, inicioSesion, finSesion, diaSesion, mismaCuenta, netoSesion, pnlFila, guardarSesion, detalleSesion, listoPorHoy };
   root.__tlGuardarSesion = guardarSesion;
 })(window);
 </script>
@@ -6287,7 +6332,7 @@ const st=document.createElement("style");st.textContent=`
 .pfMeta{position:fixed;z-index:4;pointer-events:none;transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;gap:3px;font:600 10px Inter,system-ui;color:#f3ffc2;text-shadow:0 1px 2px #000a;min-width:90px}
 .pfMeta .nm{white-space:nowrap;max-width:140px;overflow:hidden;text-overflow:ellipsis}
 .pfMeta .doneHoy{display:none;align-items:center;justify-content:center;gap:4px;margin:0 0 1px;padding:3px 10px 4px;border-radius:999px;font:600 9px/1.15 Inter,system-ui,-apple-system,sans-serif;letter-spacing:.03em;color:#eaffd4;background:linear-gradient(165deg,rgba(190,255,140,.28),rgba(80,160,60,.22));border:1px solid rgba(200,255,160,.42);box-shadow:0 4px 14px rgba(30,80,20,.28),0 0 0 1px rgba(0,0,0,.12),inset 0 1px 0 rgba(255,255,255,.35);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);text-shadow:0 1px 2px rgba(0,40,0,.35);white-space:nowrap;pointer-events:none}
-.pfMeta .doneHoy.on{display:inline-flex}
+.pfMeta .doneHoy.on{display:inline-flex;pointer-events:auto}
 .pfMeta .doneHoy::before{content:"";width:6px;height:6px;border-radius:50%;background:#b8f06a;box-shadow:0 0 6px #cdea1d}
 .pfMeta .t{width:72px;height:7px;border-radius:4px;background:rgba(20,10,40,.55);box-shadow:0 0 0 1px rgba(255,255,255,.18);position:relative;overflow:hidden}
 .pfMeta .t::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:rgba(255,255,255,.45);transform:translateX(-50%);z-index:1}
@@ -6351,8 +6396,15 @@ function loop(t){requestAnimationFrame(loop);const gx=window.__gx;if(!gx||!gx.Lt
   if(nmEl)nmEl.textContent=mk0+nm0+" · $"+bal0.toLocaleString("en-US",{maximumFractionDigits:0});
   const neg=b.querySelector("i.neg"),pos=b.querySelector("i.pos");
   if(cl>=0){pos.style.width=w0+"%";neg.style.width="0"}else{neg.style.width=w0+"%";pos.style.width="0"}
-  const dayPn=Number(n.a.pnlToday),listo=Number.isFinite(dayPn)&&!!n.a.pnlDate&&dayPn<=-lim0;if(doneEl){doneEl.classList.toggle("on",listo);doneEl.setAttribute("aria-hidden",listo?"false":"true")}
-  b.title=(listo?"Listo por hoy (P&L del día ≤ −$"+lim0+") · ":"")+"P&L "+(pnl0>=0?"+":"")+Math.round(pnl0)+" (−"+dd0+"…+"+dd0+")";
+  const info=window.__tlSesion&&window.__tlSesion.listoPorHoy?window.__tlSesion.listoPorHoy(n.a,lim0):null;
+  const dayPn=info?Number(info.pnl):NaN;
+  const hoy=window.__tlDia?window.__tlDia():(info&&info.dia);
+  const listo=!!(info&&info.on&&info.fiable&&info.fecha&&info.fecha===hoy&&dayPn<=-lim0);
+  if(doneEl){doneEl.classList.toggle("on",listo);doneEl.setAttribute("aria-hidden",listo?"false":"true");const mag=Number.isFinite(dayPn)?Math.abs(Math.round(dayPn*100)/100):"";doneEl.title=listo?("Listo por hoy · P&L "+(dayPn>0?"+":dayPn<0?"−":"")+"$"+mag+" · "+info.fecha):""}
+  b.title=(listo&&doneEl&&doneEl.title?doneEl.title+" · ":"")+"P&L "+(pnl0>=0?"+":"")+Math.round(pnl0)+" (−"+dd0+"…+"+dd0+")";
+  if(!window.__tlListoVisto)window.__tlListoVisto=new Map();
+  const idL=String((n.a&&(n.a.name||n.a.id))||"");
+  if(idL&&info){const prev=window.__tlListoVisto.get(idL);if(prev!==listo){window.__tlListoVisto.set(idL,listo);if((prev!==undefined||listo)&&info.fecha&&Number.isFinite(dayPn)){try{fetch("/api/listo-hoy",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({id:idL,on:listo,pnl:dayPn,fecha:info.fecha,dia:info.dia||hoy,umbral:lim0,fuente:info.fuente||""})})}catch(e){}}}}
   const p=scr(gx,n.g,(n.h||2)+.6);if(p){b.style.display="flex";b.style.left=p.x+"px";b.style.top=p.y+"px"}else b.style.display="none"});
  bars.forEach((b,n)=>{if(!seen.has(n)){b.remove();bars.delete(n)}})}
 // barra en el panel de detalle
@@ -6591,7 +6643,7 @@ setTimeout(hook,600);})();</script>
   };
 })();
 </script>
-<div id="tl-version" style="position:fixed;left:8px;bottom:4px;z-index:9;font:10px/1 system-ui,-apple-system,Segoe UI,sans-serif;color:#9aa3b2;opacity:.38;pointer-events:none;user-select:none">v0.13.4</div>
+<div id="tl-version" style="position:fixed;left:8px;bottom:4px;z-index:9;font:10px/1 system-ui,-apple-system,Segoe UI,sans-serif;color:#9aa3b2;opacity:.38;pointer-events:none;user-select:none">v0.13.5</div>
 <script>(function(){var e=document.getElementById("tl-version");if(!e)return;try{fetch("/api/version",{cache:"no-store"}).then(function(r){return r.ok?r.text():""}).then(function(t){t=(t||"").trim();if(/^\d+\.\d+\.\d+$/.test(t))e.textContent="v"+t}).catch(function(){})}catch(x){}})();</script>
 <script>/* 0.7.0: Profito duerme al abrir (granja en pausa), riega con laptop durante un trade, y etiquetas de cuentas con saldo y etapa. Solo visual: no toca el motor de trading. */
 (function(){

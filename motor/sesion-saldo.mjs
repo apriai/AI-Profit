@@ -140,7 +140,7 @@ export function anotarCuentas(respuesta, store, { now = Date.now(), inicios = {}
     const r = aplicarLectura(store, { id, balance, now, trades, inicioConocido });
     if (r.creado) cambio = true;
     if (r.sessionStartBalance == null) return a;
-    return { ...a, session: r.session, sessionStartBalance: r.sessionStartBalance, sessionPnl: r.sessionPnl };
+    return { ...a, session: r.session, sessionStartBalance: r.sessionStartBalance, sessionPnl: r.sessionPnl, sessionFuente: r.fuente, sessionFiable: true };
   });
   return { respuesta: { ...respuesta, accounts }, cambio };
 }
@@ -156,4 +156,79 @@ export function aplicarEnRespuesta(respuesta, { dir, state, now = Date.now() } =
   });
   if (anotado.cambio) guardarStore(dir, store);
   return anotado.respuesta;
+}
+
+// Inicio del día de una evaluación que la granja ve por primera vez.
+// Manda el saldo de sesión del bróker. Si no viene, la primera lectura
+// (el P&L del día queda en 0 hasta que el saldo se mueva). El saldo del plan no sirve.
+export function inicioDiaNuevaEval({ balance, sessionStart } = {}) {
+  if (typeof sessionStart === 'number' && Number.isFinite(sessionStart)) {
+    return { bal: r2(sessionStart), fuente: 'saldo de sesión del bróker', fiable: true };
+  }
+  if (typeof balance === 'number' && Number.isFinite(balance)) {
+    return { bal: r2(balance), fuente: 'primera lectura', fiable: true };
+  }
+  return { bal: null, fuente: null, fiable: false };
+}
+
+export function pnlDiaCuenta(netoHist, balance, inicio) {
+  if (typeof netoHist === 'number' && Number.isFinite(netoHist)) return r2(netoHist);
+  if (typeof balance === 'number' && Number.isFinite(balance) && typeof inicio === 'number' && Number.isFinite(inicio)) return r2(balance - inicio);
+  return null;
+}
+
+export function registroNuevaEval({ day, balance, sessionStart, planStart, plan } = {}) {
+  const ini = inicioDiaNuevaEval({ balance, sessionStart });
+  return {
+    day, bal: ini.bal, inicio: planStart, planSaldo: plan, plan, lastBal: balance,
+    sesionFuente: ini.fuente, sesionFiable: ini.fiable,
+    dayPnl: pnlDiaCuenta(null, balance, ini.bal),
+  };
+}
+
+// Claves del historial que son esta cuenta. Si el id o la máscara no coinciden, no hay neto:
+// una sola cuenta en el archivo no se presta a las demás.
+export function netoDeHistorial(historial, id, cerrar) {
+  const cuentas = historial && historial.cuentas;
+  if (!cuentas || typeof cuentas !== 'object') return { neto: null, coincide: false, claves: 0 };
+  const keys = Object.keys(cuentas);
+  if (!id || !keys.length) return { neto: null, coincide: false, claves: keys.length };
+  const hit = keys.filter(k => k === id || mismaCuenta(k, id));
+  if (!hit.length) return { neto: null, coincide: false, claves: keys.length };
+  const trades = hit.flatMap(k => (cuentas[k] && Array.isArray(cuentas[k].trades) ? cuentas[k].trades : []));
+  if (!trades.length) return { neto: null, coincide: true, claves: keys.length };
+  let ses = null;
+  try { ses = typeof cerrar === 'function' ? cerrar(trades) : null; } catch { ses = null; }
+  const neto = ses && typeof ses.neto === 'number' && Number.isFinite(ses.neto) ? r2(ses.neto) : null;
+  return { neto, coincide: true, claves: keys.length };
+}
+
+function limpioLog(s, n) {
+  return String(s ?? '').replace(/[\r\n\t]/g, ' ').trim().slice(0, n);
+}
+
+export function lineaListoHoy(j, ahora = new Date()) {
+  if (!j || typeof j !== 'object') return null;
+  if (j.on !== true && j.on !== false) return null;
+  const id = limpioLog(j.id, 80);
+  if (!id) return null;
+  const pnl = Number(j.pnl);
+  if (!Number.isFinite(pnl)) return null;
+  const fecha = limpioLog(j.fecha, 10);
+  const dia = limpioLog(j.dia, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !/^\d{4}-\d{2}-\d{2}$/.test(dia)) return null;
+  const umbral = Number(j.umbral);
+  if (!Number.isFinite(umbral)) return null;
+  const fuente = limpioLog(j.fuente, 40).replace(/\s+/g, '-') || 'sesion';
+  const at = ahora instanceof Date ? ahora.toISOString() : new Date(ahora).toISOString();
+  return `${at} listo-hoy ${j.on ? 'ON' : 'OFF'} ${id} pnl ${pnl} fecha ${fecha} dia ${dia} umbral ${umbral} fuente ${fuente}`;
+}
+
+export function lineaSinCoincidencia(id, dia, nClaves, ahora = new Date()) {
+  const cuenta = limpioLog(id, 80);
+  const d = limpioLog(dia, 10);
+  if (!cuenta || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+  const n = Number.isFinite(+nClaves) ? +nClaves : 0;
+  const at = ahora instanceof Date ? ahora.toISOString() : new Date(ahora).toISOString();
+  return `${at} netoSesionGuardado sin-coincidencia ${cuenta} dia ${d} claves ${n}`;
 }

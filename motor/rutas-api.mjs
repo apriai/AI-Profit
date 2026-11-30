@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { revisarAjuste } from './ajustar-profito.mjs';
-import { aplicarEnRespuesta, mismaCuenta } from './sesion-saldo.mjs';
+import { aplicarEnRespuesta, mismaCuenta, lineaListoHoy } from './sesion-saldo.mjs';
 
 function leerSod(dir) {
   try { return JSON.parse(fs.readFileSync(path.join(dir, 'sod.json'), 'utf8')); } catch { return null; }
@@ -192,6 +192,20 @@ export function manejar(q, r, deps) {
       } catch (e) { out.err = String(e && e.message || e); }
       r.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
       r.end(JSON.stringify(out));
+    });
+    return;
+  }
+  if ((q.url === '/api/listo-hoy' || q.url.startsWith('/api/listo-hoy?')) && q.method === 'POST') {
+    let b = ''; q.on('data', c => b += c); q.on('end', () => {
+      let j = {}; try { j = JSON.parse(b || '{}'); } catch {}
+      const linea = lineaListoHoy(j);
+      let ok = false;
+      if (linea && deps.DIR) {
+        try { fs.appendFileSync(path.join(deps.DIR, 'listo-hoy.log'), linea + '\n'); ok = true; } catch {}
+        console.log(linea);
+      }
+      r.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      r.end(JSON.stringify({ ok }));
     });
     return;
   }
