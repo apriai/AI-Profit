@@ -1,4 +1,6 @@
 // «Gex - Put/Call Walls»: niveles 0DTE de QQQ y SPY para el indicador Pine del mismo nombre.
+// Top GEX 2 es el 2.º strike por |call GEX + put GEX|, solo si llega a UMBRAL_TOP2 (0.80) del primero.
+// Nunca es el mismo strike que Top GEX 1. Si cae en un muro ya dibujado, no es otra línea: bit 32.
 // Fórmulas tal cual la especificación (GEX = gamma × OI × 100 × spot² × 0.01; calls +, puts −;
 // gamma de Black-Scholes con r = 0.04 si CBOE no la trae; Zero Gamma en una rejilla de ±5 % en pasos de 0.1 %).
 // La granja calcula cada 30 minutos de 8:00 a 16:00 ET (HORAS_ET; más una vez al arrancar). En cada corte lee una vez
@@ -50,7 +52,12 @@ export const MIN_ANIO = 525600;
 export const PASOS_ZG = 50; // −50..+50 → 101 precios
 export const PASO_ZG = 0.001; // 0.1 %
 const LOG = 'gex.log';
+const TOP5_LOG = 'gex-top5.jsonl';
 const INV_SQRT_2PI = 1 / Math.sqrt(2 * Math.PI);
+// 2.º strike por |GEX neto|. Se publica solo si |GEX| >= este tanto del Top. El Pine tiene el mismo defecto.
+export const UMBRAL_TOP2 = 0.80;
+// Bit nuevo, encima de los 5 de siempre (1, 2, 4, 8, 16). Un guardado viejo (0..31) sigue valiendo.
+export const BIT_TOP2 = 32;
 // Orden de los inputs en el Pine (in_0 = Mode, in_1..in_8 = niveles ETF).
 export const INPUTS = [
   ['QQQ Call Wall', 'qqqCall'], ['QQQ Put Wall', 'qqqPut'], ['QQQ Top GEX', 'qqqTop'],
@@ -61,6 +68,9 @@ export const INPUTS = [
   ['SPY Call Wall 2', 'spyCall2'], ['SPY Put Wall 2', 'spyPut2'],
   // v2: bitmask of levels with "double strength" (1 call wall, 2 put wall, 4 top GEX, 8 call wall 2, 16 put wall 2).
   ['QQQ Double flags', 'qqqFlags'], ['SPY Double flags', 'spyFlags'],
+  // Top GEX 2, al final: un Pine viejo no tiene estos nombres y no se escriben.
+  ['QQQ Top GEX 2', 'qqqTop2'], ['QQQ Top GEX 2 %', 'qqqTop2Pct'],
+  ['SPY Top GEX 2', 'spyTop2'], ['SPY Top GEX 2 %', 'spyTop2Pct'],
 ];
 // Everything after the original 8 is optional: if the chart's Pine has no input with that name it is skipped
 // (never written to an in_N guess). Keep this count in sync with the original 8 above.
@@ -83,6 +93,9 @@ export const INPUTS_NQ = [
   ['NQ: QQQ Put Wall 2', 'nqQqqPut2', 'in_48'],
   ['NQ: SPY Call Wall 2', 'nqSpyCall2', 'in_49'],
   ['NQ: SPY Put Wall 2', 'nqSpyPut2', 'in_50'],
+  // Después de los inputs de Wall 2 y de las banderas. Si el Pine no tiene ese in_N, no se adivina.
+  ['NQ: QQQ Top GEX 2', 'nqQqqTop2', 'in_58'],
+  ['NQ: SPY Top GEX 2', 'nqSpyTop2', 'in_59'],
 ];
 
 const FMT = new Intl.DateTimeFormat('en-US', {
@@ -245,9 +258,108 @@ export function zeroGamma(contratos, spot, r = R) {
   return elegido;
 }
 
-export function nivelesEtf(json, ahora, r = R, claveVence) {
+function netoGex(x) { return (x && x.call || 0) + (x && x.put || 0); }
+function absNeto(x) { return Math.abs(netoGex(x)); }
+
+// 2.º mayor con el mismo desempate que `mejor` (el primero que se insertó gana el empate). Se salta el #1.
+function segundoPor(mapa, valor, k1) {
+  if (k1 == null) return null;
+  let k = null; let v = -Infinity;
+  for (const [strike, x] of mapa) {
+    if (strike === k1) continue;
+    const s = valor(x);
+    if (s > v) { v = s; k = strike; }
+  }
+  return k;
+}
+
+function top5De(mapa) {
+  const usados = new Set();
+  const filas = [];
+  for (let i = 0; i < 5; i++) {
+    let k = null; let v = -Infinity;
+    for (const [strike, x] of mapa) {
+      if (usados.has(strike)) continue;
+      const s = absNeto(x);
+      if (s > v) { v = s; k = strike; }
+    }
+    if (k == null || !(v > 0)) break;
+    usados.add(k);
+    filas.push({ n: filas.length + 1, strike: k, gex: Math.round(netoGex(mapa.get(k)) * 100) / 100, abs: v });
+  }
+  const base = filas.length ? filas[0].abs : 0;
+  return filas.map(row => ({
+    n: row.n,
+    strike: row.strike,
+    gex: row.gex,
+    pct: base > 0 ? Math.round(100 * row.abs / base) : 0,
+    ratio: base > 0 ? Math.round((row.abs / base) * 10000) / 10000 : 0,
+  }));
+}
+
+function mergeTop2(strike, call, put, call2, put2) {
+  if (strike == null) return null;
+  const partes = [];
+  if (strike === call) partes.push('call');
+  if (strike === put) partes.push('put');
+  if (strike === call2) partes.push('call2');
+  if (strike === put2) partes.push('put2');
+  return partes.length ? partes.join('+') : null;
+}
+
+function pasaUmbralTop2(g2, g1, umbral) {
+  if (!(g2 > 0) || !(g1 > 0)) return false;
+  return g2 >= g1 * umbral - Math.abs(g1) * 1e-9;
+}
+
+// Top GEX 2: el 2.º strike por |call+put|. No es Top 1 (se salta ese strike). Se muestra solo si
+// |GEX| >= umbral del #1. `merge` nombra el muro del mismo strike (call, put, call2, put2); nunca «top».
+export function evaluarTop2(mapa, top, call, put, call2, put2, umbralTop2 = UMBRAL_TOP2) {
+  const umbral = Number.isFinite(umbralTop2) ? umbralTop2 : UMBRAL_TOP2;
+  const top5 = top5De(mapa);
+  const g1 = top != null && mapa.has(top) ? absNeto(mapa.get(top)) : 0;
+  const k2 = segundoPor(mapa, absNeto, top);
+  const g2 = k2 != null ? absNeto(mapa.get(k2)) : 0;
+  const ratio = g1 > 0 && k2 != null ? g2 / g1 : null;
+  const pct = ratio == null ? null : Math.round(ratio * 100);
+  const pasa = k2 != null && k2 !== top && pasaUmbralTop2(g2, g1, umbral);
+  const merge = pasa ? mergeTop2(k2, call, put, call2, put2) : null;
+  const um = Math.round(umbral * 100);
+  const pctTxt = ratio == null ? null : (Math.round(ratio * 10000) / 100).toFixed(2);
+  let texto;
+  if (k2 == null) texto = 'oculto: no hay segundo strike';
+  else if (!pasa) texto = `oculto: el #2 (${k2}) es ${pctTxt}% del #1, bajo el ${um}%`;
+  else if (merge) texto = `mostrado ${pct}% en ${merge} (strike ${k2}): una línea, + Top GEX 2 y ⚡`;
+  else texto = `mostrado ${pct}% strike ${k2}: línea propia`;
+  return {
+    top2: pasa ? k2 : null,
+    top2Pct: pasa && pct != null ? pct : 0,
+    top5,
+    top2Info: {
+      strike: k2,
+      gex: k2 != null ? Math.round(netoGex(mapa.get(k2)) * 100) / 100 : null,
+      pct,
+      ratio: ratio == null ? null : Math.round(ratio * 10000) / 10000,
+      mostrado: pasa,
+      merge,
+      texto,
+      umbral,
+    },
+  };
+}
+
+function sinTop2() {
+  return {
+    top2: null,
+    top2Pct: 0,
+    top5: [],
+    top2Info: { strike: null, gex: null, pct: null, ratio: null, mostrado: false, merge: null, texto: 'oculto: sin contratos', umbral: UMBRAL_TOP2 },
+  };
+}
+
+export function nivelesEtf(json, ahora, r = R, claveVence, umbralTop2 = UMBRAL_TOP2) {
   const { spot, contratos, vence } = contratosDeVencimiento(json, ahora, claveVence || hoyET(ahora));
-  if (!contratos.length) return { spot, contratos: 0, call: null, put: null, top: null, call2: null, put2: null, flags: 0, zeroGamma: null, zgMs: 0, vence };
+  if (!contratos.length) return { spot, contratos: 0, call: null, put: null, top: null, call2: null, put2: null, flags: 0, zeroGamma: null, zgMs: 0, vence, ...sinTop2() };
   const porStrike = new Map();
   for (const c of contratos) {
     const gamma = c.gamma > 0 ? c.gamma : gammaBS(spot, c.strike, c.iv, c.T, r);
@@ -268,9 +380,10 @@ export function nivelesEtf(json, ahora, r = R, claveVence) {
   const pDup = duplicado(porStrike, x => Math.abs(x.put), put, ocupados);
   const call2 = c2 != null ? c2 : cDup;
   const put2 = p2 != null ? p2 : pDup;
-  // v2 flags (bits): 1 call wall, 2 put wall, 4 top GEX, 8 call wall 2, 16 put wall 2.
+  // v2 flags (bits): 1 call wall, 2 put wall, 4 top GEX, 8 call wall 2, 16 put wall 2, 32 Top GEX 2.
   // Bits 1/2/4 = a Wall 2 sits on that level. Bits 8/16 = Call Wall 2 and Put Wall 2 share a
   // strike that is NOT already drawn; the bit is the stronger side's color (tie → call, bit 8).
+  // Bit 32 = Top GEX 2 cae en un muro ya dibujado (call, put, call2 o put2). No se pone si va en su línea.
   let flags = 0;
   for (const k of [cDup, pDup]) {
     if (k == null) continue;
@@ -281,6 +394,8 @@ export function nivelesEtf(json, ahora, r = R, claveVence) {
   const fuerte = mismoStrikeWall2(porStrike, c2, p2);
   if (fuerte === 'call') flags |= 8;
   else if (fuerte === 'put') flags |= 16;
+  const top2Eval = evaluarTop2(porStrike, top, call, put, call2, put2, umbralTop2);
+  if (top2Eval.top2Info.merge) flags |= BIT_TOP2;
   return {
     spot,
     contratos: contratos.length,
@@ -289,6 +404,10 @@ export function nivelesEtf(json, ahora, r = R, claveVence) {
     top,
     call2,
     put2,
+    top2: top2Eval.top2,
+    top2Pct: top2Eval.top2Pct,
+    top5: top2Eval.top5,
+    top2Info: top2Eval.top2Info,
     flags,
     ...(() => { const t = Date.now(); const zg = zeroGamma(contratos, spot, r); return { zeroGamma: zg, zgMs: Date.now() - t }; })(),
     vence,
@@ -320,6 +439,7 @@ export function preciosNqFijos(q, s, nq) {
     nqQqqZG: nivel('qqq', 'zeroGamma'), nqSpyZG: nivel('spy', 'zeroGamma'),
     nqQqqCall2: nivel('qqq', 'call2'), nqQqqPut2: nivel('qqq', 'put2'),
     nqSpyCall2: nivel('spy', 'call2'), nqSpyPut2: nivel('spy', 'put2'),
+    nqQqqTop2: nivel('qqq', 'top2'), nqSpyTop2: nivel('spy', 'top2'),
   };
   if (L.qqq.spot > 0) out.nqRatioQqq = Math.round((nq / L.qqq.spot) * 10000) / 10000;
   if (L.spy.spot > 0) out.nqRatioSpy = Math.round((nq / L.spy.spot) * 10000) / 10000;
@@ -442,10 +562,12 @@ const LADOS_NQ = {
   qqq: [
     ['call', 'nqQqqCall', 'qqqCall'], ['put', 'nqQqqPut', 'qqqPut'], ['top', 'nqQqqTop', 'qqqTop'],
     ['zeroGamma', 'nqQqqZG', 'qqqZG'], ['call2', 'nqQqqCall2', 'qqqCall2'], ['put2', 'nqQqqPut2', 'qqqPut2'],
+    ['top2', 'nqQqqTop2', 'qqqTop2'],
   ],
   spy: [
     ['call', 'nqSpyCall', 'spyCall'], ['put', 'nqSpyPut', 'spyPut'], ['top', 'nqSpyTop', 'spyTop'],
     ['zeroGamma', 'nqSpyZG', 'spyZG'], ['call2', 'nqSpyCall2', 'spyCall2'], ['put2', 'nqSpyPut2', 'spyPut2'],
+    ['top2', 'nqSpyTop2', 'spyTop2'],
   ],
 };
 function redondeoEtf(v) { return v > 0 ? Math.round(v * 100) / 100 : 0; }
@@ -511,6 +633,8 @@ export function valoresInputs(q, s) {
     qqqCall2: r2(q && q.call2), qqqPut2: r2(q && q.put2),
     spyCall2: r2(s && s.call2), spyPut2: r2(s && s.put2),
     qqqFlags: r2(q && q.flags), spyFlags: r2(s && s.flags),
+    qqqTop2: r2(q && q.top2), qqqTop2Pct: r2(q && q.top2Pct),
+    spyTop2: r2(s && s.top2), spyTop2Pct: r2(s && s.top2Pct),
   };
 }
 
@@ -653,7 +777,7 @@ export function lineaWalls(r) {
   if (r.error && r.qqqMs == null) return `${cab} error: ${r.error}`;
   const q = r.qqq || {}; const s = r.spy || {};
   const t = `descarga QQQ ${r.qqqMs} ms · SPY ${r.spyMs} ms · cálculo ${r.calculoMs} ms (zero γ ${r.zgMs} ms) · aplicar ${r.aplicarMs == null ? '—' : r.aplicarMs + ' ms'} · total ${r.totalMs} ms`;
-  const niv = `QQQ ${n2(q.spot)} call ${n2(q.call)} put ${n2(q.put)} top ${n2(q.top)} zg ${n2(q.zeroGamma)} (${q.contratos || 0}) · SPY ${n2(s.spot)} call ${n2(s.call)} put ${n2(s.put)} top ${n2(s.top)} zg ${n2(s.zeroGamma)} (${s.contratos || 0}) · call2/put2 QQQ ${n2(q.call2)}/${n2(q.put2)} SPY ${n2(s.call2)}/${n2(s.put2)} · ⚡ QQQ ${q.flags || 0} SPY ${s.flags || 0}`;
+  const niv = `QQQ ${n2(q.spot)} call ${n2(q.call)} put ${n2(q.put)} top ${n2(q.top)} zg ${n2(q.zeroGamma)} (${q.contratos || 0}) · SPY ${n2(s.spot)} call ${n2(s.call)} put ${n2(s.put)} top ${n2(s.top)} zg ${n2(s.zeroGamma)} (${s.contratos || 0}) · call2/put2 QQQ ${n2(q.call2)}/${n2(q.put2)} SPY ${n2(s.call2)}/${n2(s.put2)} · ⚡ QQQ ${q.flags || 0} SPY ${s.flags || 0} · Top GEX 2 QQQ ${q.top2Info ? q.top2Info.texto : '—'} · Top GEX 2 SPY ${s.top2Info ? s.top2Info.texto : '—'}`;
   const fijo = r.nq > 0 ? ` · NQ ${n2(r.nq)} fijo` : '';
   return `${cab} ${t} · ${niv}${fijo}${textoRatio(r.ratio)}${r.error ? ` · error: ${r.error}` : r.nota ? ` · ${r.nota}` : ''}`;
 }
@@ -686,6 +810,44 @@ function guardar(dir, u) {
 
 function anotar(dir, texto) {
   try { fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(path.join(dir, LOG), texto + '\n'); } catch {}
+}
+
+export function textoTop5(sym, niv) {
+  const info = (niv && niv.top2Info) || { texto: 'oculto: sin datos' };
+  const filas = (niv && niv.top5) || [];
+  const lista = filas.length
+    ? filas.map(f => `#${f.n} ${f.strike} gex ${f.gex} ${f.pct}%`).join(' · ')
+    : 'sin strikes';
+  return `${sym} ${lista} · Top GEX 2 ${info.texto}`;
+}
+
+export function registroTop5(r, umbral = UMBRAL_TOP2) {
+  const lado = (niv) => {
+    const info = (niv && niv.top2Info) || {};
+    return {
+      top5: (niv && niv.top5) || [],
+      top2: {
+        strike: info.strike == null ? null : info.strike,
+        gex: info.gex == null ? null : info.gex,
+        pct: info.pct == null ? null : info.pct,
+        ratio: info.ratio == null ? null : info.ratio,
+        mostrado: !!info.mostrado,
+        merge: info.merge || null,
+        porque: info.texto || 'oculto: sin datos',
+      },
+    };
+  };
+  return { at: r.at, turno: r.turno || null, umbral, qqq: lado(r.qqq), spy: lado(r.spy) };
+}
+
+// Una línea legible en gex.log y un jsonl (top 5, % del #1, y si Top GEX 2 se muestra o no y por qué).
+export function anotarTop5(dir, r) {
+  const um = Math.round(UMBRAL_TOP2 * 100);
+  anotar(dir, `${r.at} top5 ${r.turno || 'arranque'} umbral ${um}% · ${textoTop5('QQQ', r.qqq)} · ${textoTop5('SPY', r.spy)}`);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, TOP5_LOG), JSON.stringify(registroTop5(r)) + '\n');
+  } catch {}
 }
 
 export function crearGexWalls(opts = {}) {
@@ -854,6 +1016,7 @@ export function crearGexWalls(opts = {}) {
         if (ultimo && aplicadoFirma !== firma(ultimo)) await escribir('ultimo guardado');
         const r = await calcular(turno || 'arranque', { reserva: !ultimo });
         if (r.error) { falloHasta = ahora() + (opts.reintentoMs || 2 * 60 * 1000); return r; }
+        anotarTop5(opts.dir, r);
         const fijo = await fijarNq(r);
         if (!fijo.ok) {
           const linea = lineaWalls({ ...r, aplicarMs: null, totalMs: ahora() - r.t0, error: fijo.motivo });

@@ -8,6 +8,7 @@ import {
   GEX_WALLS_NOMBRE, HORAS_ET, CABECERAS, URLS, URLS_COTIZ, gammaBS, gexDe, contratos0dte, nivelesEtf, zeroGamma, aNq,
   valoresInputs, turnoActual, diaDeMercado, expresionAplicar, expresionPrecioNq, crearGexWalls, lineaWalls,
   proximoVencimiento, R, horasEntre, HORARIO, INPUTS, INPUTS_BASE, INPUTS_NQ, preciosNqFijos,
+  UMBRAL_TOP2, BIT_TOP2, evaluarTop2, textoTop5, registroTop5,
   horaPrecioCboe, cotizacionDeYahoo, resolverLado, aplicarLados, bajarCotizacion, textoRatio, VENTANA_VIVO_MS,
 } from './gex-walls.mjs';
 
@@ -121,7 +122,8 @@ assert.equal(aNq(0, 26302, 636.86), null);
 }
 assert.deepEqual(valoresInputs({ call: 650, put: 640, top: 640, zeroGamma: 643.6249 }, { call: 730, put: 700, top: 700, zeroGamma: null }),
   { qqqCall: 650, qqqPut: 640, qqqTop: 640, spyCall: 730, spyPut: 700, spyTop: 700, qqqZG: 643.62, spyZG: 0,
-    qqqCall2: 0, qqqPut2: 0, spyCall2: 0, spyPut2: 0, qqqFlags: 0, spyFlags: 0 });
+    qqqCall2: 0, qqqPut2: 0, spyCall2: 0, spyPut2: 0, qqqFlags: 0, spyFlags: 0,
+    qqqTop2: 0, qqqTop2Pct: 0, spyTop2: 0, spyTop2Pct: 0 });
 
 // La expresión solo toca los inputs del estudio.
 const expr = expresionAplicar({ qqqCall: 650 });
@@ -455,7 +457,8 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
     ['color', 'QQQ Put Wall'], ['color', 'SPY Put Wall'], ['color', 'QQQ Top GEX'], ['color', 'SPY Top GEX'],
   ];
   const NUEVOS = ['QQQ Call Wall 2', 'QQQ Put Wall 2', 'SPY Call Wall 2', 'SPY Put Wall 2', 'Show secondary walls', 'NQ: QQQ Call Wall 2',
-    'NQ: QQQ Put Wall 2', 'NQ: SPY Call Wall 2', 'NQ: SPY Put Wall 2', 'Show ⚡ on double-strength levels', 'QQQ Double flags', 'SPY Double flags'];
+    'NQ: QQQ Put Wall 2', 'NQ: SPY Call Wall 2', 'NQ: SPY Put Wall 2', 'Show ⚡ on double-strength levels', 'QQQ Double flags', 'SPY Double flags',
+    'QQQ Top GEX 2', 'QQQ Top GEX 2 %', 'SPY Top GEX 2', 'SPY Top GEX 2 %', 'NQ: QQQ Top GEX 2', 'NQ: SPY Top GEX 2', 'Top GEX 2 min ratio'];
   const pineTxt = fs.readFileSync(new URL('./pine/gex-put-call-walls.pine', import.meta.url), 'utf8');
   const leerInputs = (txt) => txt.split('\n').flatMap(l => {
     const m = l.match(/input\.(float|bool|string|int|color|timeframe)\((.*)/); if (!m) return [];
@@ -467,16 +470,16 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   // ── Pine estático ──
   assert.deepEqual(inputsNuevoPine.slice(0, 42), ORIG42, 'los 42 inputs originales siguen en su sitio y orden');
   assert.deepEqual(inputsNuevoPine.slice(42).map(x => x[1]), NUEVOS, 'todo input nuevo va DESPUÉS de in_41');
-  assert.equal(inputsNuevoPine.length, 54);
+  assert.equal(inputsNuevoPine.length, 61);
   assert.equal(new Set(NUEVOS).size, NUEVOS.length);
   assert.match(pineTxt, /^\/\/@version=6/);
   assert.match(pineTxt, /max_boxes_count = 20, max_lines_count = 20, max_labels_count = 20/);
   assert.ok((pineTxt.match(/^var box /gm) || []).length <= 20);
   assert.ok((pineTxt.match(/^var line /gm) || []).length <= 20);
   assert.ok((pineTxt.match(/^var label /gm) || []).length <= 20);
-  assert.equal((pineTxt.match(/^var box /gm) || []).length, 10);
-  assert.equal((pineTxt.match(/^var line /gm) || []).length, 12);
-  assert.equal((pineTxt.match(/^var label /gm) || []).length, 12);
+  assert.equal((pineTxt.match(/^var box /gm) || []).length, 12);
+  assert.equal((pineTxt.match(/^var line /gm) || []).length, 14);
+  assert.equal((pineTxt.match(/^var label /gm) || []).length, 14);
   // Pine no tiene operadores de bits: las banderas se leen con piso y módulo, nunca con & | << >>.
   assert.doesNotMatch(pineTxt.replace(/"[^"]*"/g, '""').replace(/\/\/.*$/gm, ''), /[&|]|<<|>>|bitand|bitor/);
   assert.match(pineTxt, /hasBit\(int f, int b\) =>\n\s+math\.floor\(f \/ b\) % 2 == 1/);
@@ -487,7 +490,7 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   assert.doesNotMatch(pineTxt, /\t/);
   // El manifiesto sube de versión: con la misma versión el instalador no reinstala el Pine (plan «nada»).
   const man2 = JSON.parse(fs.readFileSync(new URL('./pine/manifest.json', import.meta.url), 'utf8'));
-  assert.ok(Number(man2.find(m => m.nombre === GEX_WALLS_NOMBRE).version) >= 4);
+  assert.equal(man2.find(m => m.nombre === GEX_WALLS_NOMBRE).version, '6');
   // El precio dibujado en Fixed no sigue el ratio vivo. La etiqueta sigue usando el strike del ETF.
   assert.match(pineTxt, /halfWidth\(qqqStep, useLive \? qR : qqqRatioIn\)/);
   assert.match(pineTxt, /halfWidth\(spyStep, useLive \? sR : spyRatioIn\)/);
@@ -497,7 +500,7 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   assert.match(pineTxt, /drawLabel\(lbSCW,\s+ySCW,\s+nSCW,\s+spyCW,/);
   assert.match(pineTxt, /drawLabel\(lbQCW2, yQCW2, nQCW2, qqqCW2,/);
   assert.match(pineTxt, /drawLabel\(lbSPW2, ySPW2, nSPW2, spyPW2,/);
-  // Empates del mismo ETF, un solo texto con +. El orden de los input.* no cambia (sigue en 54).
+  // Empates del mismo ETF, un solo texto con +. Los 42 originales no se mueven; Top GEX 2 va al final (61).
   assert.match(pineTxt, /sameLvl\(float a, float b\) =>\n\s+a > 0 and b > 0 and a == b/);
   assert.match(pineTxt, /w2txt\(bool onCall, bool onPut\) =>\n\s+onCall and onPut \? " \+ Call \+ Put Wall 2" : onCall \? " \+ Call Wall 2" : onPut \? " \+ Put Wall 2" : ""/);
   assert.match(pineTxt, /"NQ Call \+ Put Wall"/);
@@ -505,6 +508,20 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   assert.match(pineTxt, /" \+ Top GEX"/);
   assert.match(pineTxt, /"NQ Call \+ Put Wall 2"/);
   assert.match(pineTxt, /"SPY Call \+ Put Wall 2"/);
+  assert.match(pineTxt, /t2txt\(bool on\) =>\n\s+on \? " \+ Top GEX 2" : ""/);
+  assert.match(pineTxt, /"NQ Top GEX 2 · "/);
+  assert.match(pineTxt, /"SPY Top GEX 2 · "/);
+  assert.match(pineTxt, /input\.float\(0\.80, "Top GEX 2 min ratio"/);
+  assert.match(pineTxt, /string nQTop = "NQ Top GEX" \+ w2txt\(qC2_Top, qP2_Top\)\n/);
+  assert.doesNotMatch(pineTxt, /sameLvl\(qT2, qTop\)/);
+  assert.doesNotMatch(pineTxt, /sameLvl\(sT2, sTop\)/);
+  assert.doesNotMatch(pineTxt, /addBolt\(lbQTop2/);
+  assert.doesNotMatch(pineTxt, /addBolt\(lbSTop2/);
+  assert.match(pineTxt, /drawLineDot\(lnQTop2, yQTop2, cQTop, showQTop2\)/);
+  assert.match(pineTxt, /style = line\.style_dotted/);
+  assert.match(pineTxt, /drawZoneSec\(bxQTop2, yQTop2, hwQ, cQTop, showQTop2\)/);
+  assert.match(pineTxt, /float yQTop2 = useLive \? conv\(qqqTop2, qR\) : fixed\(fxQqqTop2\)/);
+  assert.match(pineTxt, /float ySTop2 = useLive \? conv\(spyTop2, sR\) : fixed\(fxSpyTop2\)/);
   assert.match(pineTxt, /qW2put = qW2same and hasBit\(qqqFlg, 16\) and not hasBit\(qqqFlg, 8\)/);
   assert.match(pineTxt, /showQPW {2}= not qCW_PW/);
   assert.match(pineTxt, /showSPW {2}= not sCW_PW/);
@@ -513,7 +530,7 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   // ── INPUTS ──
   assert.equal(INPUTS_BASE, 8);
   assert.deepEqual(INPUTS.slice(0, 8).map(x => x[1]), ['qqqCall', 'qqqPut', 'qqqTop', 'spyCall', 'spyPut', 'spyTop', 'qqqZG', 'spyZG']);
-  assert.deepEqual(INPUTS.slice(8).map(x => x[0]), ['QQQ Call Wall 2', 'QQQ Put Wall 2', 'SPY Call Wall 2', 'SPY Put Wall 2', 'QQQ Double flags', 'SPY Double flags']);
+  assert.deepEqual(INPUTS.slice(8).map(x => x[0]), ['QQQ Call Wall 2', 'QQQ Put Wall 2', 'SPY Call Wall 2', 'SPY Put Wall 2', 'QQQ Double flags', 'SPY Double flags', 'QQQ Top GEX 2', 'QQQ Top GEX 2 %', 'SPY Top GEX 2', 'SPY Top GEX 2 %']);
   for (const [nombre] of INPUTS) assert.ok(inputsNuevoPine.some(x => x[0] !== 'color' && x[1] === nombre), `el Pine tiene el input «${nombre}»`);
 
   // ── Datos reales de CBOE (lun 30-nov, bajados el 28-nov 12:39 ET): los 8 niveles son los del baseline v0.10.70 ──
@@ -534,7 +551,20 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   assert.deepEqual(valoresInputs(rq, rs), {
     qqqCall: 650, qqqPut: 650, qqqTop: 640, qqqZG: 651.86, qqqCall2: 660, qqqPut2: 660, qqqFlags: 16,
     spyCall: 730, spyPut: 727, spyTop: 727, spyZG: 735.7, spyCall2: 735, spyPut2: 730, spyFlags: 1,
+    qqqTop2: 0, qqqTop2Pct: 0, spyTop2: 0, spyTop2Pct: 0,
   });
+  // En este corte real el #2 no llega al 80 %: Top GEX 2 no se publica, pero el top 5 sí queda para medirlo.
+  assert.equal(rq.top2, null);
+  assert.equal(rs.top2, null);
+  assert.equal(rq.top2Info.strike, 630);
+  assert.equal(rs.top2Info.strike, 724);
+  assert.match(rq.top2Info.texto, /oculto: el #2 \(630\) es 59\.77% del #1, bajo el 80%/);
+  assert.match(rs.top2Info.texto, /oculto: el #2 \(724\) es 56\.47% del #1, bajo el 80%/);
+  assert.equal(rq.top5.length, 5);
+  assert.equal(rq.top5[0].strike, 640);
+  assert.equal(rq.top5[0].pct, 100);
+  assert.equal(rq.top5[1].strike, 630);
+  assert.ok(rq.top5[1].ratio < UMBRAL_TOP2);
 
   // ── Cadenas sintéticas: filas [strike, OI calls, OI puts], gamma fija → el GEX es proporcional al OI ──
   const AHORA2 = Date.parse('2026-11-30T14:00:00Z');
@@ -547,38 +577,40 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   const niv2 = (filas) => nivelesEtf(cadena(filas), AHORA2, R, '2026-11-30');
   const w = (r) => [r.call2, r.put2, r.flags];
   const BASE = [[100, 1000, 0], [90, 0, 900]]; // Call Wall 100, Put Wall 90, Top 100
+  // En BASE el Put Wall es el 90 % del Top, así que Top GEX 2 cae ahí: bit 32, sin cambiar Call/Put Wall 2.
+  const EN_PUT = 32;
 
   // Umbral del 50 %: exactamente 50 % entra (>=), 499/1000 no, 501/1000 sí.
-  assert.deepEqual(w(niv2([...BASE, [120, 500, 0]])), [120, null, 0]);
-  assert.deepEqual(w(niv2([...BASE, [120, 499, 0]])), [null, null, 0]);
-  assert.deepEqual(w(niv2([...BASE, [120, 501, 0]])), [120, null, 0]);
-  assert.deepEqual(w(niv2([...BASE, [120, 0, 450]])), [null, 120, 0]); // lado put: 450/900 = 50 % exacto
-  assert.deepEqual(w(niv2([...BASE, [120, 0, 449]])), [null, null, 0]);
-  // «No pegado»: a 2 strikes o menos de Call Wall, Put Wall o Top se descarta; a 3 pasa. Y a ≤2 (pero no igual) NO hay ⚡.
-  assert.deepEqual(w(niv2([...BASE, [102, 800, 0]])), [null, null, 0]);
-  assert.deepEqual(w(niv2([...BASE, [103, 800, 0]])), [103, null, 0]);
-  assert.deepEqual(w(niv2([...BASE, [98, 800, 0]])), [null, null, 0]);
-  assert.deepEqual(w(niv2([...BASE, [97, 800, 0]])), [97, null, 0]);
-  assert.deepEqual(w(niv2([...BASE, [92, 0, 700]])), [null, null, 0]); // put a 2 del Put Wall
-  assert.deepEqual(w(niv2([...BASE, [93, 0, 700]])), [null, 93, 0]);
-  assert.deepEqual(w(niv2([...BASE, [102, 0, 700]])), [null, null, 0]); // put a 2 del Call Wall/Top
-  assert.deepEqual(w(niv2([...BASE, [103, 0, 700]])), [null, 103, 0]);
-  assert.deepEqual(w(niv2([...BASE, [91, 700, 0]])), [null, null, 0]); // a 1 del Put Wall: pegado, sin ⚡
+  assert.deepEqual(w(niv2([...BASE, [120, 500, 0]])), [120, null, EN_PUT]);
+  assert.deepEqual(w(niv2([...BASE, [120, 499, 0]])), [null, null, EN_PUT]);
+  assert.deepEqual(w(niv2([...BASE, [120, 501, 0]])), [120, null, EN_PUT]);
+  assert.deepEqual(w(niv2([...BASE, [120, 0, 450]])), [null, 120, EN_PUT]); // lado put: 450/900 = 50 % exacto
+  assert.deepEqual(w(niv2([...BASE, [120, 0, 449]])), [null, null, EN_PUT]);
+  // «No pegado»: a 2 strikes o menos de Call Wall, Put Wall o Top se descarta; a 3 pasa. Eso no enciende los bits 1/2/4.
+  assert.deepEqual(w(niv2([...BASE, [102, 800, 0]])), [null, null, EN_PUT]);
+  assert.deepEqual(w(niv2([...BASE, [103, 800, 0]])), [103, null, EN_PUT]);
+  assert.deepEqual(w(niv2([...BASE, [98, 800, 0]])), [null, null, EN_PUT]);
+  assert.deepEqual(w(niv2([...BASE, [97, 800, 0]])), [97, null, EN_PUT]);
+  assert.deepEqual(w(niv2([...BASE, [92, 0, 700]])), [null, null, EN_PUT]); // put a 2 del Put Wall
+  assert.deepEqual(w(niv2([...BASE, [93, 0, 700]])), [null, 93, EN_PUT]);
+  assert.deepEqual(w(niv2([...BASE, [102, 0, 700]])), [null, null, EN_PUT]); // put a 2 del Call Wall/Top
+  assert.deepEqual(w(niv2([...BASE, [103, 0, 700]])), [null, 103, EN_PUT]);
+  assert.deepEqual(w(niv2([...BASE, [91, 700, 0]])), [null, null, EN_PUT]); // a 1 del Put Wall: pegado, sin bit de Wall 2
   // Mismo strike que un nivel dibujado: se publica el strike (la etiqueta lo nombra) y el Pine no dibuja otra línea.
-  assert.deepEqual(w(niv2([...BASE, [90, 700, 0]])), [90, null, 2]);          // call #2 = Put Wall
+  assert.deepEqual(w(niv2([...BASE, [90, 700, 0]])), [90, null, 2]);          // call #2 = Put Wall; el neto del 90 baja del 80 %
   assert.deepEqual(w(niv2([[100, 1000, 0], [90, 0, 900], [100, 0, 700]])), [null, 100, 1]); // put #2 = Call Wall
   assert.deepEqual(w(niv2([[100, 1000, 0], [98, 0, 900], [100, 0, 700]])), [null, 100, 1]); // solo el nivel EXACTO (Put Wall a 2 strikes: no)
   assert.deepEqual(w(niv2([[100, 1000, 950], [90, 0, 500], [120, 100, 0]])), [null, 90, 4]); // put #2 = Top GEX (≠ paredes)
   assert.equal(niv2([[100, 1000, 950], [90, 0, 500], [120, 100, 0]]).top, 90);
-  assert.deepEqual(w(niv2([[100, 1000, 800], [90, 700, 900]])), [90, 100, 7]); // call #2 = Put Wall, put #2 = Call Wall = Top
-  assert.deepEqual(w(niv2([...BASE, [90, 400, 0]])), [null, null, 0]); // mismo strike pero <50 %: no es doble fuerza
+  assert.deepEqual(w(niv2([[100, 1000, 800], [90, 700, 900]])), [90, 100, 7 + EN_PUT]); // call #2 = Put Wall, put #2 = Call Wall = Top; Top GEX 2 también en el 90
+  assert.deepEqual(w(niv2([...BASE, [90, 400, 0]])), [null, null, 0]); // mismo strike pero <50 %: no es doble fuerza, y el neto queda bajo el 80 %
   // Empate call2 == put2 apartado de los niveles: se quedan los dos. Bit 16 = put más fuerte; empate exacto = call (bit 8).
-  assert.deepEqual(w(niv2([...BASE, [130, 600, 800]])), [130, 130, 16]);
-  assert.deepEqual(w(niv2([...BASE, [130, 900, 600]])), [130, 130, 8]);
-  assert.deepEqual(w(niv2([...BASE, [130, 800, 800]])), [130, 130, 8]);
-  // Sin candidato → null/0 (y ningún ⚡). Cadena vacía, un solo strike, un lado sin GEX, valores basura.
+  assert.deepEqual(w(niv2([...BASE, [130, 600, 800]])), [130, 130, 16 + EN_PUT]);
+  assert.deepEqual(w(niv2([...BASE, [130, 900, 600]])), [130, 130, 8 + EN_PUT]);
+  assert.deepEqual(w(niv2([...BASE, [130, 800, 800]])), [130, 130, 8 + EN_PUT]);
+  // Sin Wall 2. BASE sí lleva Top GEX 2 en el Put Wall (bit 32). Un solo strike no.
   assert.deepEqual(w(niv2([[100, 1000, 1000]])), [null, null, 0]);
-  assert.deepEqual(w(niv2(BASE)), [null, null, 0]);
+  assert.deepEqual(w(niv2(BASE)), [null, null, EN_PUT]);
   assert.deepEqual(w(niv2([[100, 1000, 0], [110, 600, 0], [120, 300, 0]])), [110, null, 0]); // solo calls: el put nunca inventa Wall 2
   assert.deepEqual(w(niv2([[100, 0, 1000], [110, 0, 600], [120, 0, 300]])), [null, 110, 0]);
   const vacia = nivelesEtf({ data: { current_price: 100, options: [] } }, AHORA2, R, '2026-11-30');
@@ -591,8 +623,139 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   ] } };
   const rb = nivelesEtf(basura, AHORA2, R, '2026-11-30');
   for (const k of ['call', 'put', 'top', 'call2', 'put2']) assert.ok(rb[k] === null || Number.isFinite(rb[k]), `${k} no es NaN`);
-  assert.ok(Number.isInteger(rb.flags) && rb.flags >= 0 && rb.flags <= 31);
+  assert.ok(Number.isInteger(rb.flags) && rb.flags >= 0 && rb.flags <= 63);
   assert.throws(() => nivelesEtf({}, AHORA2, R, '2026-11-30'), /JSON inválido/);
+
+  // ── Top GEX 2: 2.º strike por |GEX|, solo si >= 80 % del #1. Nunca se funde con Top 1. ──
+  assert.equal(UMBRAL_TOP2, 0.80);
+  const t2 = (filas, umbral) => {
+    const r = niv2(filas);
+    return umbral == null ? r : nivelesEtf(cadena(filas), AHORA2, R, '2026-11-30', umbral);
+  };
+  {
+    const r = t2([[100, 1000, 0], [90, 0, 100], [102, 850, 0]]);
+    assert.equal(r.top, 100);
+    assert.equal(r.top2, 102);
+    assert.equal(r.top2Pct, 85);
+    assert.notEqual(r.top2, r.top);
+    assert.equal(r.flags & BIT_TOP2, 0, 'línea propia: sin ⚡');
+    assert.match(r.top2Info.texto, /mostrado 85% strike 102: línea propia/);
+    assert.equal(r.call2, null, 'a 2 strikes del Call Wall no es Call Wall 2, pero sí Top GEX 2');
+  }
+  {
+    const r = t2([[100, 1000, 0], [90, 0, 100], [102, 800, 0]]);
+    assert.equal(r.top2, 102);
+    assert.equal(r.top2Pct, 80, '80 % exacto se muestra');
+  }
+  {
+    const r = t2([[100, 1000, 0], [90, 0, 100], [102, 799, 0]]);
+    assert.equal(r.top2, null, '79.9 % se oculta');
+    assert.equal(r.top2Pct, 0);
+    assert.match(r.top2Info.texto, /oculto: el #2 \(102\) es 79\.90% del #1, bajo el 80%/);
+    assert.equal(r.top2Info.strike, 102, 'el candidato queda en el registro aunque no se dibuje');
+  }
+  {
+    const r = t2([[100, 1000, 0], [90, 0, 100], [102, 1000, 0]]);
+    assert.equal(r.top, 100);
+    assert.equal(r.top2, 102);
+    assert.equal(r.top2Pct, 100);
+    assert.notEqual(r.top2, r.top, 'empate de |GEX|: el segundo strike no se junta con Top 1');
+    assert.equal(r.flags & BIT_TOP2, 0);
+  }
+  {
+    const r = t2([[100, 1000, 0], [101, 900, 0]]);
+    assert.equal(r.top, 100);
+    assert.equal(r.top2, 101);
+    assert.notEqual(r.top2, r.top);
+    assert.equal(r.flags & BIT_TOP2, 0, 'pegado a Top 1 sigue siendo otra línea, sin ⚡');
+  }
+  {
+    const r = t2([[90, 0, 1000], [100, 850, 0]]);
+    assert.equal(r.top, 90);
+    assert.equal(r.call, 100);
+    assert.equal(r.top2, 100);
+    assert.equal(r.flags & BIT_TOP2, BIT_TOP2);
+    assert.match(r.top2Info.texto, /en call \(strike 100\)/);
+    assert.notEqual(r.top2, r.top);
+  }
+  {
+    const r = t2([[100, 1000, 0], [90, 0, 850]]);
+    assert.equal(r.top, 100);
+    assert.equal(r.put, 90);
+    assert.equal(r.top2, 90);
+    assert.equal(r.flags & BIT_TOP2, BIT_TOP2);
+    assert.match(r.top2Info.texto, /en put \(strike 90\)/);
+  }
+  {
+    const r = t2([[100, 1000, 0], [90, 0, 100], [130, 850, 0]]);
+    assert.equal(r.call2, 130);
+    assert.equal(r.top2, 130);
+    assert.equal(r.top, 100);
+    assert.notEqual(r.top2, r.top);
+    assert.equal(r.flags & BIT_TOP2, BIT_TOP2);
+    assert.match(r.top2Info.texto, /en call2 \(strike 130\)/);
+  }
+  {
+    const r = t2([[110, 1000, 0], [90, 800, 900], [70, 0, 850]]);
+    assert.equal(r.put2, 70);
+    assert.equal(r.top2, 70);
+    assert.equal(r.top, 110);
+    assert.notEqual(r.top2, r.top);
+    assert.equal(r.flags & BIT_TOP2, BIT_TOP2);
+    assert.match(r.top2Info.texto, /en put2 \(strike 70\)/);
+  }
+  {
+    const filas = [[100, 1000, 0], [90, 0, 100], [120, 600, 0]];
+    assert.equal(t2(filas).top2, null, '60 % no pasa el 80 % de fábrica');
+    const flojo = t2(filas, 0.5);
+    assert.equal(flojo.top2, 120, 'el umbral es el argumento, no un número clavado');
+    assert.equal(flojo.top2Pct, 60);
+  }
+  {
+    const r = t2([[100, 1000, 0]]);
+    assert.equal(r.top2, null);
+    assert.match(r.top2Info.texto, /no hay segundo strike/);
+    assert.equal(r.top5.length, 1);
+    assert.equal(r.top5[0].pct, 100);
+  }
+  {
+    const dirT = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-top2-'));
+    const libro = (sym, filas) => ({ json: { data: { current_price: 100, options: filas.flatMap(([k, c, p]) => {
+      const ks = String(Math.round(k * 1000)).padStart(8, '0');
+      const o = [];
+      if (c) o.push({ option: `${sym}261130C${ks}`, open_interest: c, gamma: 0.01, iv: 0.2 });
+      if (p) o.push({ option: `${sym}261130P${ks}`, open_interest: p, gamma: 0.01, iv: 0.2 });
+      return o;
+    }) } }, bytes: 1, ms: 1 });
+    const g = crearGexWalls({
+      dir: dirT,
+      ahora: () => Date.parse('2026-11-30T15:00:00Z'),
+      bajar: async (sym) => libro(sym, sym === 'QQQ' ? [[100, 1000, 0], [90, 0, 100], [102, 850, 0]] : [[100, 1000, 0], [90, 0, 850]]),
+      aplicar: async () => ({ ok: true, cambio: true }),
+    });
+    assert.equal((await g.correr()).ok, true);
+    const logT = fs.readFileSync(path.join(dirT, 'gex.log'), 'utf8');
+    assert.match(logT, /Top GEX 2 QQQ mostrado 85% strike 102: línea propia/);
+    assert.match(logT, /Top GEX 2 SPY mostrado 85% en put \(strike 90\)/);
+    assert.match(logT, /top5 2026-11-30 10:00 umbral 80% · QQQ #1 100 gex /);
+    const row = JSON.parse(fs.readFileSync(path.join(dirT, 'gex-top5.jsonl'), 'utf8').trim());
+    assert.equal(row.qqq.top2.mostrado, true);
+    assert.equal(row.qqq.top2.merge, null);
+    assert.equal(row.qqq.top2.pct, 85);
+    assert.equal(row.qqq.top5[1].strike, 102);
+    assert.equal(row.qqq.top5[1].pct, 85);
+    assert.equal(row.spy.top2.mostrado, true);
+    assert.equal(row.spy.top2.merge, 'put');
+    assert.match(textoTop5('QQQ', { top5: row.qqq.top5, top2Info: { texto: row.qqq.top2.porque } }), /#2 102 gex .+ 85%/);
+    assert.equal(registroTop5({ at: row.at, turno: row.turno, qqq: { top5: row.qqq.top5, top2Info: { texto: row.qqq.top2.porque, mostrado: true, strike: 102, pct: 85, gex: row.qqq.top2.gex, ratio: row.qqq.top2.ratio, merge: null } }, spy: { top5: [], top2Info: { texto: 'oculto: sin datos' } } }).qqq.top2.mostrado, true);
+    assert.equal(g.estado().valores.qqqTop2, 102);
+    assert.equal(g.estado().valores.qqqTop2Pct, 85);
+    assert.equal(g.estado().valores.spyTop2, 90);
+    assert.equal(g.estado().valores.spyFlags & BIT_TOP2, BIT_TOP2);
+    const guardado = JSON.parse(fs.readFileSync(path.join(dirT, 'gex-niveles.json'), 'utf8'));
+    assert.equal(guardado.valores.qqqTop2, 102);
+    assert.equal(guardado.valores.spyTop2Pct, 85);
+  }
 
   // Los 8 niveles de siempre = un cálculo independiente (argmax por strike) en 400 cadenas al azar, y las reglas se cumplen siempre.
   let semilla = 20261130;
@@ -632,7 +795,30 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
     if (r.call2 != null && r.call2 === r.top) assert.ok(r.flags & 4);
     if (r.put2 != null && r.put2 === r.call) assert.ok(r.flags & 1);
     if (r.put2 != null && r.put2 === r.top) assert.ok(r.flags & 4);
-    assert.ok(Number.isInteger(r.flags) && r.flags >= 0 && r.flags <= 31);
+    assert.ok(Number.isInteger(r.flags) && r.flags >= 0 && r.flags <= 63);
+    assert.ok(r.top2 == null || r.top2 !== r.top, 'Top GEX 2 nunca es Top GEX 1');
+    const absDe = (k) => {
+      if (k == null || !mapa.has(k)) return 0;
+      const x = mapa.get(k);
+      return Math.abs(x.call + x.put);
+    };
+    let k2 = null; let v2 = -Infinity;
+    for (const [s2, x] of mapa) {
+      if (s2 === r.top) continue;
+      const y = Math.abs(x.call + x.put);
+      if (y > v2) { v2 = y; k2 = s2; }
+    }
+    const g1 = absDe(r.top);
+    const pasaTop2 = k2 != null && k2 !== r.top && g1 > 0 && v2 > 0 && v2 >= g1 * UMBRAL_TOP2 - Math.abs(g1) * 1e-9;
+    if (pasaTop2) {
+      assert.equal(r.top2, k2);
+      assert.equal(!!(r.flags & BIT_TOP2), [r.call, r.put, r.call2, r.put2].some(o => o === r.top2));
+      assert.ok(r.top2Pct >= 80);
+    } else {
+      assert.equal(r.top2, null);
+      assert.equal(r.flags & BIT_TOP2, 0);
+      assert.equal(r.top2Pct, 0);
+    }
     if (r.flags & 8) assert.ok(r.call2 != null && r.call2 === r.put2);
     if (r.flags & 16) assert.ok(r.put2 != null && r.call2 === r.put2);
     assert.ok(!((r.flags & 8) && (r.flags & 16)));
@@ -652,8 +838,13 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   assert.equal(valoresInputs(null, null).qqqFlags, 0);
   assert.equal(valoresInputs({}, {}).spyFlags, 0);
   assert.equal(valoresInputs({ flags: undefined }, { flags: NaN }).spyFlags, 0);
-  const bit = (n) => ({ 1: 'call wall', 2: 'put wall', 4: 'top', 8: 'call wall 2', 16: 'put wall 2' })[n];
-  assert.deepEqual([1, 2, 4, 8, 16].map(bit), ['call wall', 'put wall', 'top', 'call wall 2', 'put wall 2']);
+  const bit = (n) => ({ 1: 'call wall', 2: 'put wall', 4: 'top', 8: 'call wall 2', 16: 'put wall 2', 32: 'top gex 2' })[n];
+  assert.deepEqual([1, 2, 4, 8, 16, 32].map(bit), ['call wall', 'put wall', 'top', 'call wall 2', 'put wall 2', 'top gex 2']);
+  assert.equal(BIT_TOP2, 32);
+  assert.equal(UMBRAL_TOP2, 0.80);
+  assert.equal(valoresInputs({ flags: 32, top2: 102, top2Pct: 85 }, { flags: 0 }).qqqFlags, 32);
+  assert.equal(valoresInputs({ flags: 32, top2: 102, top2Pct: 85 }, { flags: 0 }).qqqTop2, 102);
+  assert.equal(valoresInputs({ flags: 32, top2: 102, top2Pct: 85 }, { flags: 0 }).qqqTop2Pct, 85);
   assert.match(lineaWalls({ at: '2026-11-30T15:00:00Z', turno: '2026-11-30 10:00', qqq: rq, spy: rs, qqqMs: 1, spyMs: 1, calculoMs: 1, zgMs: 1, totalMs: 1 }), /call2\/put2 QQQ 660\/660 SPY 735\/730 · ⚡ QQQ 16 SPY 1/);
 
   // ── expresionAplicar contra un TradingView simulado ──
@@ -669,15 +860,19 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   const correrTv = async (tv, valores) => vm.runInNewContext(expresionAplicar(valores), { window: { TradingViewApi: tv.api }, setTimeout: (f) => f(), Promise, Object, Number, String, isFinite, Math });
   const V14 = valoresInputs(rq, rs);
   const tocados = (tv) => tv.ins.filter(x => x.value !== 0 && x.name !== 'Mode').map(x => x.id + ':' + x.name);
-  // Pine NUEVO: escribe todo (Mode + 8 + 4 wall 2 + 2 flags = 15), cada valor en el input de su nombre.
+  // Pine NUEVO: Mode + 8 + 4 wall 2 + 2 flags + 2 Top GEX 2 + 2 % = 19. Cada valor va al input de su nombre.
   { const tv = tvFalso(inputsNuevoPine); const r = await correrTv(tv, V14);
-    assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(r.aplicados, 15);
+    assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(r.aplicados, 19);
     const val = (n) => tv.ins.find(x => x.type !== 'color' && x.name === n).value;
     assert.equal(val('Mode'), 'Live ratio'); assert.equal(val('QQQ Call Wall'), 650); assert.equal(val('SPY Zero Gamma'), 735.7);
     assert.equal(val('QQQ Call Wall 2'), 660); assert.equal(val('QQQ Put Wall 2'), 660); assert.equal(val('SPY Call Wall 2'), 735); assert.equal(val('SPY Put Wall 2'), 730);
     assert.equal(val('QQQ Double flags'), 16); assert.equal(val('SPY Double flags'), 1);
+    assert.equal(val('QQQ Top GEX 2'), 0, 'en este corte el #2 no llega al 80 %');
+    assert.equal(val('QQQ Top GEX 2 %'), 0);
+    assert.equal(val('SPY Top GEX 2'), 0);
     assert.equal(val('NQ: QQQ Put Wall'), 0, 'los NQ fijos no se tocan'); assert.equal(val('NQ: QQQ Top GEX'), 0);
-    assert.equal(tv.ins.length, 54); }
+    assert.equal(val('NQ: QQQ Top GEX 2'), 0);
+    assert.equal(tv.ins.length, 61); }
   // Pine VIEJO (42 inputs, sin Wall 2): solo escribe Mode + los 8 originales; nada de in_N para los nuevos.
   for (const info of [true, false]) {
     const tv = tvFalso(ORIG42, { info }); const r = await correrTv(tv, V14);
@@ -686,12 +881,12 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
     assert.ok(tv.ins.slice(9, 18).every(x => x.value === 0), 'in_9..in_17 (NQ fijos y ratios) intactos');
     assert.equal(tv.ins[0].value, 'Live ratio'); }
   // Valores sin las claves opcionales (llamada antigua con solo los 8): se omiten, nunca se escribe «undefined».
-  { const tv = tvFalso(inputsNuevoPine); const { qqqCall2, qqqPut2, spyCall2, spyPut2, qqqFlags, spyFlags, ...solo8 } = V14;
+  { const tv = tvFalso(inputsNuevoPine); const { qqqCall2, qqqPut2, spyCall2, spyPut2, qqqFlags, spyFlags, qqqTop2, qqqTop2Pct, spyTop2, spyTop2Pct, ...solo8 } = V14;
     const r = await correrTv(tv, solo8); assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(r.aplicados, 9);
     assert.ok(tv.ins.every(x => x.value !== undefined && x.value !== 'undefined')); assert.equal(tv.ins.find(x => x.name === 'QQQ Put Wall 2').value, 0); }
   // Pine intermedio (Wall 2 pero sin banderas): escribe 13 y omite las banderas.
   { const tv = tvFalso(inputsNuevoPine.filter(x => !/Double flags|⚡/.test(x[1]))); const r = await correrTv(tv, V14);
-    assert.equal(r.ok, true); assert.equal(r.aplicados, 13);
+    assert.equal(r.ok, true); assert.equal(r.aplicados, 17);
     assert.equal(tv.ins.find(x => x.name === 'QQQ Put Wall 2').value, 660); }
   // Segunda pasada igual: sin cambios (compara con tolerancia). Un input distinto: se aplica solo ese.
   { const tv = tvFalso(inputsNuevoPine); await correrTv(tv, V14);
@@ -736,7 +931,7 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   const viejo = { turno: '2026-11-27 12:00', at: '2026-11-27T17:00:00Z', valores: { qqqCall: 650, qqqPut: 640, qqqTop: 640, spyCall: 730, spyPut: 700, spyTop: 700, qqqZG: 643.62, spyZG: 718.68 } };
   fs.writeFileSync(path.join(dirViejo, 'gex-niveles.json'), JSON.stringify(viejo));
   const gViejo = crearGexWalls({ dir: dirViejo, ahora: () => Date.parse('2026-11-27T17:05:00Z'), bajar: async () => { throw new Error('no baja'); }, aplicar: async () => ({ ok: true }) });
-  assert.deepEqual(gViejo.estado().valores, { ...viejo.valores, qqqCall2: 0, qqqPut2: 0, spyCall2: 0, spyPut2: 0, qqqFlags: 0, spyFlags: 0 });
+  assert.deepEqual(gViejo.estado().valores, { ...viejo.valores, qqqCall2: 0, qqqPut2: 0, spyCall2: 0, spyPut2: 0, qqqFlags: 0, spyFlags: 0, qqqTop2: 0, qqqTop2Pct: 0, spyTop2: 0, spyTop2Pct: 0 });
   // Un guardado al que le falta un nivel ORIGINAL sigue descartándose.
   const dirMalo = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-malo-'));
   fs.writeFileSync(path.join(dirMalo, 'gex-niveles.json'), JSON.stringify({ ...viejo, valores: { ...viejo.valores, qqqZG: 'x' } }));
@@ -751,6 +946,21 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   assert.deepEqual(aplicadosFin[0], { ...V14, qqqZG: aplicadosFin[0].qqqZG, spyZG: aplicadosFin[0].spyZG });
   assert.ok(aplicadosFin[0].qqqZG > 600 && aplicadosFin[0].qqqZG < 700 && aplicadosFin[0].spyZG > 700 && aplicadosFin[0].spyZG < 780); // Zero Gamma depende de la hora
   assert.match(fs.readFileSync(path.join(dirFin, 'gex.log'), 'utf8'), /· ⚡ QQQ 16 SPY 1/);
+  assert.match(fs.readFileSync(path.join(dirFin, 'gex.log'), 'utf8'), /top5 2026-11-30 10:00 umbral 80%/);
+  assert.match(fs.readFileSync(path.join(dirFin, 'gex.log'), 'utf8'), /Top GEX 2 QQQ oculto: el #2 \(630\) es 59\.77% del #1, bajo el 80%/);
+  assert.match(fs.readFileSync(path.join(dirFin, 'gex.log'), 'utf8'), /Top GEX 2 SPY oculto: el #2 \(724\) es 56\.47% del #1, bajo el 80%/);
+  const top5Fin = fs.readFileSync(path.join(dirFin, 'gex-top5.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.equal(top5Fin.length, 1, 'un corte, una fila');
+  assert.equal(top5Fin[0].umbral, 0.8);
+  assert.equal(top5Fin[0].turno, '2026-11-30 10:00');
+  assert.deepEqual(top5Fin[0].qqq.top5.map(f => f.strike), rq.top5.map(f => f.strike));
+  assert.deepEqual(top5Fin[0].spy.top5.map(f => [f.strike, f.pct]), rs.top5.map(f => [f.strike, f.pct]));
+  assert.equal(top5Fin[0].qqq.top2.mostrado, false);
+  assert.equal(top5Fin[0].qqq.top2.strike, 630);
+  assert.equal(top5Fin[0].spy.top2.mostrado, false);
+  assert.match(top5Fin[0].qqq.top2.porque, /bajo el 80%/);
+  await gFin.correr();
+  assert.equal(fs.readFileSync(path.join(dirFin, 'gex-top5.jsonl'), 'utf8').trim().split('\n').length, 1, 'el mismo corte no vuelve a anotar el top 5');
   const gFin2 = crearGexWalls({ dir: dirFin, ahora: () => Date.parse('2026-11-30T15:05:00Z'), bajar: async () => { throw new Error('x'); }, aplicar: async () => ({ ok: true }) });
   assert.equal(gFin2.estado().valores.qqqFlags, 16); assert.equal(gFin2.estado().valores.spyFlags, 1);
 }
@@ -760,8 +970,8 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
 // ════════════════════════ Muros fijos en cada corte de 30 min ════════════════════════
 // El precio de NQ se lee una vez. QQQ y SPY quedan en un número que no vuelve a seguir la vela.
 {
-  const qF = { spot: 650.62, call: 650, put: 650, top: 640, zeroGamma: 651.86, call2: 660, put2: 660, flags: 16, contratos: 10 };
-  const sF = { spot: 728.32, call: 730, put: 727, top: 727, zeroGamma: 735.7, call2: 735, put2: 730, flags: 1, contratos: 10 };
+  const qF = { spot: 650.62, call: 650, put: 650, top: 640, zeroGamma: 651.86, call2: 660, put2: 660, top2: 630, top2Pct: 83, flags: 16, contratos: 10 };
+  const sF = { spot: 728.32, call: 730, put: 727, top: 727, zeroGamma: 735.7, call2: 735, put2: 730, top2: 720, top2Pct: 88, flags: 1, contratos: 10 };
   const fijos = preciosNqFijos(qF, sF, 26779);
   const conNq = { ...valoresInputs(qF, sF), ...fijos };
   assert.equal(conNq.qqqCall, 650);
@@ -776,7 +986,7 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
     return [[m[1], (m[1] === 'string' || m[1] === 'timeframe') ? qs[1] : qs[0]]];
   });
   const tipos = leerInputs(pineTxt);
-  assert.equal(tipos.length, 54, 'no se agregan inputs');
+  assert.equal(tipos.length, 61, 'Top GEX 2 suma 7 inputs al final; los 42 originales no se mueven');
   const tvFalso = (lista, { info = true } = {}) => {
     const ins = lista.map(([t, nombre], i) => ({ id: 'in_' + i, name: nombre, type: t, value: nombre === 'Mode' ? 'Live ratio' : 0 }));
     const st = {
@@ -809,6 +1019,13 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
     assert.equal(val(tv, 'NQ: SPY Top GEX'), conNq.nqSpyTop);
     assert.equal(val(tv, 'NQ: QQQ Call Wall 2'), conNq.nqQqqCall2);
     assert.equal(val(tv, 'NQ: SPY Put Wall 2'), conNq.nqSpyPut2);
+    assert.equal(val(tv, 'QQQ Top GEX 2'), 630);
+    assert.equal(val(tv, 'QQQ Top GEX 2 %'), 83);
+    assert.equal(val(tv, 'SPY Top GEX 2 %'), 88);
+    assert.equal(val(tv, 'NQ: QQQ Top GEX 2'), conNq.nqQqqTop2);
+    assert.equal(val(tv, 'NQ: SPY Top GEX 2'), conNq.nqSpyTop2);
+    assert.equal(conNq.nqQqqTop2, aNq(630, 26779, 650.62));
+    assert.notEqual(conNq.nqQqqTop2, conNq.nqQqqTop, 'Top GEX 2 no comparte el precio de Top 1');
     assert.equal(val(tv, 'NQ / QQQ'), conNq.nqRatioQqq);
     assert.equal(val(tv, 'NQ / SPY'), conNq.nqRatioSpy);
     assert.equal((await correrTv(tv, conNq)).cambio, false, 'el mismo corte no reescribe');
@@ -848,6 +1065,8 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
     assert.equal(tv.ins[12].value, conNq.nqSpyCall);
     assert.equal(tv.ins[47].value, conNq.nqQqqCall2);
     assert.equal(tv.ins[50].value, conNq.nqSpyPut2);
+    assert.equal(tv.ins[58].value, conNq.nqQqqTop2);
+    assert.equal(tv.ins[59].value, conNq.nqSpyTop2);
     assert.equal(val(tv, 'QQQ Call Wall'), 650);
     assert.equal(val(tv, 'QQQ Double flags'), 0, 'sin el nombre, las banderas no se adivinan en un in_N');
   }

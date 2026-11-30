@@ -77,9 +77,17 @@ float fxQqqCW2 = input.float(0.0, "NQ: QQQ Call Wall 2", step = 0.25, group = gF
 float fxQqqPW2 = input.float(0.0, "NQ: QQQ Put Wall 2",  step = 0.25, group = gF)
 float fxSpyCW2 = input.float(0.0, "NQ: SPY Call Wall 2", step = 0.25, group = gF)
 float fxSpyPW2 = input.float(0.0, "NQ: SPY Put Wall 2",  step = 0.25, group = gF)
-bool  showBolt = input.bool(true, "Show ⚡ on double-strength levels", group = gE, tooltip = "⚡ = a second strong wall sits on exactly the same strike, so only one line is drawn. The label names it with + (Call Wall + Put Wall 2, Top GEX + Call Wall 2).")
-int   qqqFlg   = input.int(0, "QQQ Double flags", minval = 0, maxval = 31, group = gE, tooltip = "Filled by the farm. Bits: 1 Call Wall, 2 Put Wall, 4 Top GEX, 8 Call Wall 2, 16 Put Wall 2.")
-int   spyFlg   = input.int(0, "SPY Double flags", minval = 0, maxval = 31, group = gE, tooltip = "Filled by the farm. Bits: 1 Call Wall, 2 Put Wall, 4 Top GEX, 8 Call Wall 2, 16 Put Wall 2.")
+bool  showBolt = input.bool(true, "Show ⚡ on double-strength levels", group = gE, tooltip = "⚡ = a second strong wall sits on exactly the same strike, so only one line is drawn. The label names it with + (Call Wall + Put Wall 2, Top GEX + Call Wall 2, Call Wall + Top GEX 2).")
+int   qqqFlg   = input.int(0, "QQQ Double flags", minval = 0, maxval = 63, group = gE, tooltip = "Filled by the farm. Bits: 1 Call Wall, 2 Put Wall, 4 Top GEX, 8 Call Wall 2, 16 Put Wall 2, 32 Top GEX 2 on a level already drawn.")
+int   spyFlg   = input.int(0, "SPY Double flags", minval = 0, maxval = 63, group = gE, tooltip = "Filled by the farm. Bits: 1 Call Wall, 2 Put Wall, 4 Top GEX, 8 Call Wall 2, 16 Put Wall 2, 32 Top GEX 2 on a level already drawn.")
+// After every older input on purpose: saved settings of those inputs keep their order.
+float qqqTop2    = input.float(0.0, "QQQ Top GEX 2", step = 1.0, group = gE, tooltip = "2nd strike by |call GEX + put GEX|. 0 = hidden. The farm fills it only when it is at least Top GEX 2 min ratio of Top GEX.")
+int   qqqTop2Pct = input.int(0, "QQQ Top GEX 2 %", minval = 0, maxval = 100, group = gE, tooltip = "Filled by the farm: percent of QQQ Top GEX, rounded.")
+float spyTop2    = input.float(0.0, "SPY Top GEX 2", step = 1.0, group = gE, tooltip = "2nd strike by |call GEX + put GEX|. 0 = hidden.")
+int   spyTop2Pct = input.int(0, "SPY Top GEX 2 %", minval = 0, maxval = 100, group = gE, tooltip = "Filled by the farm: percent of SPY Top GEX, rounded.")
+float fxQqqTop2  = input.float(0.0, "NQ: QQQ Top GEX 2", step = 0.25, group = gF, tooltip = "Fixed NQ price. The farm writes it every 30 min, same freeze as the other walls.")
+float fxSpyTop2  = input.float(0.0, "NQ: SPY Top GEX 2", step = 0.25, group = gF)
+float top2Min    = input.float(0.80, "Top GEX 2 min ratio", minval = 0.0, maxval = 1.0, step = 0.01, group = gE, tooltip = "Top GEX 2 is drawn only when its |GEX| is at least this fraction of Top GEX. Default 0.80. The farm uses 0.80.")
 
 // ───────── Live ratio (solo si Mode = "Live ratio") ─────────
 // La granja escribe "Fixed NQ levels": el precio de la línea es el input y no se mueve hasta el siguiente corte.
@@ -115,6 +123,8 @@ float yQCW2 = useLive ? conv(qqqCW2, qR) : fixed(fxQqqCW2)
 float yQPW2 = useLive ? conv(qqqPW2, qR) : fixed(fxQqqPW2)
 float ySCW2 = useLive ? conv(spyCW2, sR) : fixed(fxSpyCW2)
 float ySPW2 = useLive ? conv(spyPW2, sR) : fixed(fxSpyPW2)
+float yQTop2 = useLive ? conv(qqqTop2, qR) : fixed(fxQqqTop2)
+float ySTop2 = useLive ? conv(spyTop2, sR) : fixed(fxSpyTop2)
 
 // ───────── Zone half-width (points) ─────────
 float atrVal = request.security(syminfo.tickerid, atrTf, ta.atr(atrLen))
@@ -142,6 +152,10 @@ sameLvl(float a, float b) =>
 // Wall 2 that landed on this strike. Both: "Call + Put Wall 2".
 w2txt(bool onCall, bool onPut) =>
     onCall and onPut ? " + Call + Put Wall 2" : onCall ? " + Call Wall 2" : onPut ? " + Put Wall 2" : ""
+
+// Top GEX 2 that landed on this strike. Standalone keeps its own label and no bolt.
+t2txt(bool on) =>
+    on ? " + Top GEX 2" : ""
 
 // Active mode's prices. Live compares ETF strikes; Fixed compares the NQ levels.
 float qCall = useLive ? qqqCW : fxQqqCW
@@ -193,16 +207,44 @@ bool showSPW  = not sCW_PW
 bool showQTop = not (qCW_Top or qPW_Top)
 bool showSTop = not (sCW_Top or sPW_Top)
 
-string nQCW  = (qCW_PW ? "NQ Call + Put Wall" : "NQ Call Wall") + (qCW_Top ? " + Top GEX" : "") + w2txt(qC2_CW, qP2_CW)
-string nQPW  = (qPW_Top ? "NQ Put Wall + Top GEX" : "NQ Put Wall") + w2txt(qC2_PW, qP2_PW)
+// Top GEX 2 uses the same Fixed ± points zone (default 9) as the other lines, drawn at half width.
+// It is never hidden just because it sits near Top GEX 1: that is a different strike, so no ⚡ between them.
+int   top2Need = math.round(top2Min * 100)
+float qT2 = useLive ? qqqTop2 : fxQqqTop2
+float sT2 = useLive ? spyTop2 : fxSpyTop2
+bool  qT2ok = qqqTop2 > 0 and qT2 > 0 and qqqTop2Pct >= top2Need
+bool  sT2ok = spyTop2 > 0 and sT2 > 0 and spyTop2Pct >= top2Need
+bool  qT2_CW = qT2ok and sameLvl(qT2, qCall)
+bool  qT2_PW = qT2ok and sameLvl(qT2, qPut)
+bool  qT2_C2 = qT2ok and sameLvl(qT2, qC2)
+bool  qT2_P2 = qT2ok and sameLvl(qT2, qP2)
+bool  sT2_CW = sT2ok and sameLvl(sT2, sCall)
+bool  sT2_PW = sT2ok and sameLvl(sT2, sPut)
+bool  sT2_C2 = sT2ok and sameLvl(sT2, sC2)
+bool  sT2_P2 = sT2ok and sameLvl(sT2, sP2)
+bool  qT2onCW = qT2_CW
+bool  qT2onPW = qT2_PW and not qT2_CW
+bool  qT2onC2 = qT2_C2 and not qT2_CW and not qT2_PW and showQCW2
+bool  qT2onP2 = qT2_P2 and not qT2_CW and not qT2_PW and showQPW2 and not qT2onC2
+bool  sT2onCW = sT2_CW
+bool  sT2onPW = sT2_PW and not sT2_CW
+bool  sT2onC2 = sT2_C2 and not sT2_CW and not sT2_PW and showSCW2
+bool  sT2onP2 = sT2_P2 and not sT2_CW and not sT2_PW and showSPW2 and not sT2onC2
+bool  showQTop2 = qT2ok and not qT2_CW and not qT2_PW and not qT2_C2 and not qT2_P2
+bool  showSTop2 = sT2ok and not sT2_CW and not sT2_PW and not sT2_C2 and not sT2_P2
+
+string nQCW  = (qCW_PW ? "NQ Call + Put Wall" : "NQ Call Wall") + (qCW_Top ? " + Top GEX" : "") + w2txt(qC2_CW, qP2_CW) + t2txt(qT2onCW)
+string nQPW  = (qPW_Top ? "NQ Put Wall + Top GEX" : "NQ Put Wall") + w2txt(qC2_PW, qP2_PW) + t2txt(qT2onPW)
 string nQTop = "NQ Top GEX" + w2txt(qC2_Top, qP2_Top)
-string nSCW  = (sCW_PW ? "SPY Call + Put Wall" : "SPY Call Wall") + (sCW_Top ? " + Top GEX" : "") + w2txt(sC2_CW, sP2_CW)
-string nSPW  = (sPW_Top ? "SPY Put Wall + Top GEX" : "SPY Put Wall") + w2txt(sC2_PW, sP2_PW)
+string nSCW  = (sCW_PW ? "SPY Call + Put Wall" : "SPY Call Wall") + (sCW_Top ? " + Top GEX" : "") + w2txt(sC2_CW, sP2_CW) + t2txt(sT2onCW)
+string nSPW  = (sPW_Top ? "SPY Put Wall + Top GEX" : "SPY Put Wall") + w2txt(sC2_PW, sP2_PW) + t2txt(sT2onPW)
 string nSTop = "SPY Top GEX" + w2txt(sC2_Top, sP2_Top)
-string nQCW2 = qW2same ? "NQ Call + Put Wall 2" : "NQ Call Wall 2"
-string nQPW2 = qW2same ? "NQ Call + Put Wall 2" : "NQ Put Wall 2"
-string nSCW2 = sW2same ? "SPY Call + Put Wall 2" : "SPY Call Wall 2"
-string nSPW2 = sW2same ? "SPY Call + Put Wall 2" : "SPY Put Wall 2"
+string nQCW2 = (qW2same ? "NQ Call + Put Wall 2" : "NQ Call Wall 2") + t2txt(qT2onC2)
+string nQPW2 = (qW2same ? "NQ Call + Put Wall 2" : "NQ Put Wall 2") + t2txt(qT2onP2)
+string nSCW2 = (sW2same ? "SPY Call + Put Wall 2" : "SPY Call Wall 2") + t2txt(sT2onC2)
+string nSPW2 = (sW2same ? "SPY Call + Put Wall 2" : "SPY Put Wall 2") + t2txt(sT2onP2)
+string nQTop2 = "NQ Top GEX 2 · " + str.tostring(qqqTop2Pct) + " %"
+string nSTop2 = "SPY Top GEX 2 · " + str.tostring(spyTop2Pct) + " %"
 
 // ───────── Drawing helpers ─────────
 drawZone(box bx, float y, float hw, color c, bool show) =>
@@ -259,6 +301,23 @@ drawZoneSec(box bx, float y, float hw, color c, bool show) =>
         box.set_rightbottom(res, bar_index, y - hw2)
     res
 
+// Dotted Top GEX 2 line. Width 1 is as thin as Pine allows. drawLine (the other levels) is unchanged.
+drawLineDot(line ln, float y, color c, bool show) =>
+    int tr = 40
+    line res = ln
+    if not show or na(y)
+        line.delete(res)
+        res := na
+    else if na(res)
+        res := line.new(bar_index - 1, y, bar_index, y, extend = extend.both, color = color.new(c, tr), width = 1, style = line.style_dotted)
+    else
+        line.set_xy1(res, bar_index - 1, y)
+        line.set_xy2(res, bar_index, y)
+        line.set_color(res, color.new(c, tr))
+        line.set_style(res, line.style_dotted)
+        line.set_width(res, 1)
+    res
+
 // addBolt appends " ⚡" right after the level name, in place. One call per label.
 addBolt(label lb, string nm, bool on) =>
     if on and not na(lb)
@@ -266,16 +325,16 @@ addBolt(label lb, string nm, bool on) =>
     true
 
 // Bolt when this label names a Wall 2, or a flag bit says so and the strike was not published yet.
-bool bQCW  = showBolt and (qC2_CW or qP2_CW or hasBit(qqqFlg, 1) or (qCW_PW and hasBit(qqqFlg, 2)) or (qCW_Top and hasBit(qqqFlg, 4)))
-bool bQPW  = showBolt and showQPW and (qC2_PW or qP2_PW or hasBit(qqqFlg, 2) or (qPW_Top and hasBit(qqqFlg, 4)))
+bool bQCW  = showBolt and (qC2_CW or qP2_CW or hasBit(qqqFlg, 1) or (qCW_PW and hasBit(qqqFlg, 2)) or (qCW_Top and hasBit(qqqFlg, 4)) or qT2onCW or (hasBit(qqqFlg, 32) and qT2_CW))
+bool bQPW  = showBolt and showQPW and (qC2_PW or qP2_PW or hasBit(qqqFlg, 2) or (qPW_Top and hasBit(qqqFlg, 4)) or qT2onPW or (hasBit(qqqFlg, 32) and qT2_PW and not qT2_CW))
 bool bQTop = showBolt and showQTop and (qC2_Top or qP2_Top or hasBit(qqqFlg, 4))
-bool bQCW2 = showBolt and (hasBit(qqqFlg, 8) or (qW2same and not qW2put and not clashQCW2))
-bool bQPW2 = showBolt and ((qW2put and not clashQPW2) or (hasBit(qqqFlg, 16) and not qW2same))
-bool bSCW  = showBolt and (sC2_CW or sP2_CW or hasBit(spyFlg, 1) or (sCW_PW and hasBit(spyFlg, 2)) or (sCW_Top and hasBit(spyFlg, 4)))
-bool bSPW  = showBolt and showSPW and (sC2_PW or sP2_PW or hasBit(spyFlg, 2) or (sPW_Top and hasBit(spyFlg, 4)))
+bool bQCW2 = showBolt and (hasBit(qqqFlg, 8) or (qW2same and not qW2put and not clashQCW2) or qT2onC2 or (hasBit(qqqFlg, 32) and qT2_C2 and not qT2_CW and not qT2_PW))
+bool bQPW2 = showBolt and ((qW2put and not clashQPW2) or (hasBit(qqqFlg, 16) and not qW2same) or qT2onP2 or (hasBit(qqqFlg, 32) and qT2_P2 and not qT2_CW and not qT2_PW and not qT2onC2))
+bool bSCW  = showBolt and (sC2_CW or sP2_CW or hasBit(spyFlg, 1) or (sCW_PW and hasBit(spyFlg, 2)) or (sCW_Top and hasBit(spyFlg, 4)) or sT2onCW or (hasBit(spyFlg, 32) and sT2_CW))
+bool bSPW  = showBolt and showSPW and (sC2_PW or sP2_PW or hasBit(spyFlg, 2) or (sPW_Top and hasBit(spyFlg, 4)) or sT2onPW or (hasBit(spyFlg, 32) and sT2_PW and not sT2_CW))
 bool bSTop = showBolt and showSTop and (sC2_Top or sP2_Top or hasBit(spyFlg, 4))
-bool bSCW2 = showBolt and (hasBit(spyFlg, 8) or (sW2same and not sW2put and not clashSCW2))
-bool bSPW2 = showBolt and ((sW2put and not clashSPW2) or (hasBit(spyFlg, 16) and not sW2same))
+bool bSCW2 = showBolt and (hasBit(spyFlg, 8) or (sW2same and not sW2put and not clashSCW2) or sT2onC2 or (hasBit(spyFlg, 32) and sT2_C2 and not sT2_CW and not sT2_PW))
+bool bSPW2 = showBolt and ((sW2put and not clashSPW2) or (hasBit(spyFlg, 16) and not sW2same) or sT2onP2 or (hasBit(spyFlg, 32) and sT2_P2 and not sT2_CW and not sT2_PW and not sT2onC2))
 
 var box   bxQCW  = na
 var box   bxQPW  = na
@@ -311,6 +370,12 @@ var label lbQCW2 = na
 var label lbQPW2 = na
 var label lbSCW2 = na
 var label lbSPW2 = na
+var box   bxQTop2 = na
+var box   bxSTop2 = na
+var line  lnQTop2 = na
+var line  lnSTop2 = na
+var label lbQTop2 = na
+var label lbSTop2 = na
 
 if barstate.islast
     bxQCW  := drawZone(bxQCW,  yQCW,  hwQ, cQCall, true)
@@ -350,6 +415,13 @@ if barstate.islast
     lbQPW2 := drawLabel(lbQPW2, yQPW2, nQPW2, qqqPW2, cQPut,  lblOff, showQPW2)
     lbSCW2 := drawLabel(lbSCW2, ySCW2, nSCW2, spyCW2, cSCall, lblOff, showSCW2)
     lbSPW2 := drawLabel(lbSPW2, ySPW2, nSPW2, spyPW2, cSPut,  lblOff, showSPW2)
+
+    bxQTop2 := drawZoneSec(bxQTop2, yQTop2, hwQ, cQTop, showQTop2)
+    bxSTop2 := drawZoneSec(bxSTop2, ySTop2, hwS, cSTop, showSTop2)
+    lnQTop2 := drawLineDot(lnQTop2, yQTop2, cQTop, showQTop2)
+    lnSTop2 := drawLineDot(lnSTop2, ySTop2, cSTop, showSTop2)
+    lbQTop2 := drawLabel(lbQTop2, yQTop2, nQTop2, qqqTop2, cQTop, topOff + 12, showQTop2)
+    lbSTop2 := drawLabel(lbSTop2, ySTop2, nSTop2, spyTop2, cSTop, topOff + 12, showSTop2)
 
     addBolt(lbQCW,  nQCW,  bQCW)
     addBolt(lbQPW,  nQPW,  bQPW)
