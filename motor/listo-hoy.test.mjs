@@ -90,14 +90,20 @@ const histDos = {
 assert.equal(netoDeHistorial(histDos, A, trades => cerrarSesion(trades, {})).neto, 54);
 assert.equal(netoDeHistorial({ cuentas: {} }, A, () => ({ neto: -1 })).neto, null);
 
-const primera = registroNuevaEval({ day: hoy, balance: 25054, sessionStart: null, planStart: 25000, plan: '25K' });
+// Con huella previa (la granja ya conocía la cuenta de otro día): primera lectura.
+const primera = registroNuevaEval({ day: hoy, balance: 25054, sessionStart: null, planStart: 25000, plan: '25K', huella: true });
 assert.equal(primera.bal, 25054, 'sin saldo de sesión, el día empieza en la primera lectura');
 assert.equal(primera.dayPnl, 0, 'el P&L del día es 0 hasta que el saldo se mueva');
 assert.equal(primera.inicio, 25000, 'el plan sigue en 25.000');
 assert.equal(primera.sesionFiable, true);
 assert.equal(primera.sesionFuente, 'primera lectura');
 assert.equal(pnlDiaCuenta(null, 25054, primera.bal), 0);
-const conBroker = inicioDiaNuevaEval({ balance: 25054, sessionStart: 24800 });
+// Cuenta de hoy (sin huella): el día empieza en el saldo del plan, no en la primera lectura.
+const deHoy = registroNuevaEval({ day: hoy, balance: 25054, sessionStart: null, planStart: 25000, plan: '25K' });
+assert.equal(deHoy.bal, 25000);
+assert.equal(deHoy.sesionFuente, 'cuenta nueva: saldo del plan');
+assert.equal(deHoy.dayPnl, 54);
+const conBroker = inicioDiaNuevaEval({ balance: 25054, sessionStart: 24800, planStart: 25000 });
 assert.equal(conBroker.bal, 24800);
 assert.equal(conBroker.fuente, 'saldo de sesión del bróker');
 assert.equal(pnlDiaCuenta(null, 25054, conBroker.bal), 254);

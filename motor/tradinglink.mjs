@@ -21,7 +21,7 @@ import { anotarPuntos, cerrarSesion, cierreDesdeEjecuciones, roundTrips } from '
 import { leerEventosDesde, inicioDiaFarm } from './eventos-ventana.mjs';
 import { crearAlgoTv } from './pine-algo.mjs';
 import { manejar } from './rutas-api.mjs';
-import { leerStore, registroNuevaEval, pnlDiaCuenta, netoDeHistorial, lineaSinCoincidencia, tradesHistorial, corregirInicioProvisional } from './sesion-saldo.mjs';
+import { leerStore, registroNuevaEval, pnlDiaCuenta, netoDeHistorial, lineaSinCoincidencia, tradesHistorial, corregirInicioProvisional, inicioCuentaNueva, granjaConHistoria, huellaPrevia, FUENTE_CUENTA_NUEVA } from './sesion-saldo.mjs';
 const DIR = dataDir();
 console.log('datos:', DIR);
 const TV = TV_CLI;
@@ -89,6 +89,8 @@ function sessionStartDe(c) {
   } catch {}
   return null;
 }
+// El letrero de cómo se obtuvo el inicio vale solo para su sesión: al cambiar de día no se arrastra.
+function sinFuenteSesion(s) { const o = { ...(s || {}) }; delete o.sesionFuente; delete o.sesionFiable; delete o.corregidoDe; return o; }
 function save(c) {
   const g = k => { const r = c.f.find(x => x[0] === k); return r ? num(r[1]) : null; };
   state.accounts[c.id] = { id: c.id, type: typeOf(c.id), balance: g('Account Balance'), equity: g('Equity'), profit: g('Profit'), readAt: new Date().toISOString() };
@@ -102,13 +104,18 @@ function save(c) {
     const tradesHoy = () => { try { return tradesHistorial(DIR, day, c.id); } catch { return null; } };
     if (!s || s.day !== day) {
       if (nuevaEval) {
-        const reg = registroNuevaEval({ day, balance: a.balance, sessionStart: sessionStartDe(c), planStart: planAhora.start, plan: planAhora.size, trades: tradesHoy() });
+        const reg = registroNuevaEval({ day, balance: a.balance, sessionStart: sessionStartDe(c), planStart: planAhora.start, plan: planAhora.size, trades: tradesHoy(), huella: !granjaConHistoria(sod.accounts, c.id, day) || huellaPrevia(DIR, day, c.id) });
         sod.accounts[c.id] = { day: reg.day, bal: reg.bal, inicio: reg.inicio, planSaldo: reg.planSaldo, plan: reg.plan, lastBal: reg.lastBal, sesionFuente: reg.sesionFuente, sesionFiable: reg.sesionFiable };
-      } else sod.accounts[c.id] = { ...(s || {}), ...(s && s.lastBal != null && !fueraDeSesion() ? { peak: Math.max(planAhora.start, s.peak ?? 0, s.lastBal) } : {}), day, bal: s && s.lastBal != null ? s.lastBal : a.balance, lastBal: a.balance, ...(s && s.day && s.lastBal != null && s.bal != null ? { prev: { day: s.day, pnl: netoSesionGuardado(s.day, c.id) ?? Math.round((s.lastBal - s.bal) * 100) / 100 } } : {}) };
+      } else sod.accounts[c.id] = { ...sinFuenteSesion(s), ...(s && s.lastBal != null && !fueraDeSesion() ? { peak: Math.max(planAhora.start, s.peak ?? 0, s.lastBal) } : {}), day, bal: s && s.lastBal != null ? s.lastBal : a.balance, lastBal: a.balance, ...(s && s.day && s.lastBal != null && s.bal != null ? { prev: { day: s.day, pnl: netoSesionGuardado(s.day, c.id) ?? Math.round((s.lastBal - s.bal) * 100) / 100 } } : {}) };
     } else {
       s.lastBal = a.balance;
-      const corr = corregirInicioProvisional(s, { balance: a.balance, trades: tradesHoy(), sessionStart: sessionStartDe(c) });
-      if (corr) { s.bal = corr.bal; s.sesionFuente = corr.fuente; s.sesionFiable = true; }
+      // Cuenta comprada hoy cuyo inicio quedó en una primera lectura (o sin letrero, de una versión vieja): se repara sola.
+      const plan = inicioCuentaNueva(c.id, s, sod.accounts, { session: day, huella: () => huellaPrevia(DIR, day, c.id) });
+      if (plan != null && sessionStartDe(c) == null) { if (s.bal !== plan) s.corregidoDe = s.bal; s.bal = plan; s.sesionFuente = FUENTE_CUENTA_NUEVA; s.sesionFiable = true; }
+      else {
+        const corr = corregirInicioProvisional(s, { balance: a.balance, trades: tradesHoy(), sessionStart: sessionStartDe(c) });
+        if (corr) { s.bal = corr.bal; s.sesionFuente = corr.fuente; s.sesionFiable = true; }
+      }
     }
     sod.accounts[c.id].readAt = a.readAt;
     sod.accounts[c.id].lastAt = a.readAt;

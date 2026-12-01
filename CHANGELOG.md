@@ -10,6 +10,17 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.16] — 2026-12-01
+### Corregido
+- **El P&L de sesión de una evaluación comprada hoy ya no se desfasa.** En una cuenta nueva (LucidFlex 25K: saldo 25,242, P&L total +242 desde 25,000) la fila «P&L sesión» seguía en +321, con el mismo desfase de 79 de antes. La causa: la granja leyó la cuenta por primera vez ya en 24,921 (había un −79 que el historial nunca tuvo, porque solo guarda los trades que el bróker devuelve con esa cuenta activa), guardó ese saldo como inicio, y la reconstrucción de 0.13.15 (saldo − trades del historial) daba otra vez 24,921. Además, la foto de sesión ya guardada por la versión anterior tenía otra fuente («saldo ya visto al empezar la sesión») y no se corregía.
+- **Ahora, una evaluación que la granja ve por primera vez —con la granja ya funcionando y sin ninguna huella de esa cuenta en otro día— empieza su sesión en el saldo del plan (25,000).** Su P&L de sesión es su P&L total. Si el bróker da el saldo de sesión, manda ese. Si la cuenta ya operó otro día (historial o foto de otra sesión), si la granja es nueva y todas las cuentas son de hoy, si es fondeada, o si ya tiene saldo del bróker, no se aplica y sigue como antes.
+- **Se repara solo el estado ya guardado**, sin borrar archivos: `sod.json` (con o sin la marca «primera lectura») y la foto de `sesion-saldo.json`. Una foto solo se reemplaza por una fuente más firme (saldo del bróker, cuenta nueva, saldo ya visto, saldo − trades, primera lectura, en ese orden).
+- **El letrero del inicio de sesión ya no se arrastra al día siguiente** en `sod.json`. Con 0.13.15 una cuenta con la marca «primera lectura» de ayer ignoraba su saldo de inicio bueno de hoy.
+### Notas
+- Una evaluación vieja que la granja nunca había visto y entra a mitad de semana, con la granja ya funcionando, mostrará su P&L total como P&L de sesión hasta el corte de las 16:00 ET; después se corrige sola. Si el bróker da el saldo de sesión, se usa ese.
+- No cambia el saldo, el P&L total, la meta ni el DD restante. El «P&L hoy» de la barra sigue saliendo de los trades guardados, así que puede incluir ese −79 faltante hasta que se lea el bróker.
+- Las pruebas parten del estado guardado de esa cuenta (sod con y sin marca, foto de 0.13.14 y de 0.13.15, historial con solo +321) y comprueban que la sesión es +242. En `motor/Granja-de-Cuentas-v2.html` solo cambia el texto de respaldo de la versión, `v0.13.16`.
+
 ## [0.13.15] — 2026-12-01
 ### Cambiado
 - **Las estrategias propias se quitan con una × dentro del selector.** Al abrir la lista, cada estrategia propia (✦) lleva una × a la derecha. Las de serie no. Pide confirmación y usa el mismo borrado de siempre (`DELETE /api/estrategias-propias`). Si borras la que estaba elegida, queda Evaluación. El recuadro cerrado se ve igual que antes.

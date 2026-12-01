@@ -43,10 +43,85 @@ export function esInicioProvisional(fuente) {
   return String(fuente || '') === 'primera lectura';
 }
 
+export const FUENTE_CUENTA_NUEVA = 'cuenta nueva: saldo del plan';
+// Qué tan firme es cada fuente del saldo de inicio. Una foto se reemplaza solo por una fuente más firme.
+const RANGO = {
+  'saldo de sesión del bróker': 5,
+  [FUENTE_CUENTA_NUEVA]: 4,
+  'saldo ya visto al empezar la sesión': 3,
+  'saldo menos trades del bróker': 2,
+  'primera lectura': 1,
+};
+export const rangoFuente = f => RANGO[String(f || '')] ?? 0;
+export const esInicioFirme = f => rangoFuente(f) >= RANGO[FUENTE_CUENTA_NUEVA];
+const finito = x => typeof x === 'number' && Number.isFinite(x);
+
+// ¿La granja ya sabía de esta cuenta antes de la sesión de hoy? Una foto de otro día o
+// trades en el historial de otro día. Si sí, no es una cuenta de hoy.
+const memoHuella = new Map();
+export function huellaPrevia(dir, session, id, store = null) {
+  const k = `${dir}|${session}|${id}`;
+  const m = memoHuella.get(k);
+  if (m && Date.now() - m.at < 60000) return m.v;
+  let v = false;
+  const st = store || leerStore(dir);
+  for (const [k2, porDia] of Object.entries((st && st.cuentas) || {})) {
+    if (!mismaCuenta(k2, id)) continue;
+    if (Object.keys(porDia || {}).some(d => d < session)) { v = true; break; }
+  }
+  if (!v) {
+    try {
+      for (const f of fs.readdirSync(path.join(dir, 'historial'))) {
+        const mm = f.match(/^(\d{4}-\d{2}-\d{2})\.json$/);
+        if (!mm || mm[1] >= session) continue;
+        let h = null;
+        try { h = JSON.parse(fs.readFileSync(path.join(dir, 'historial', f), 'utf8')); } catch { continue; }
+        if (Object.keys((h && h.cuentas) || {}).some(k2 => mismaCuenta(k2, id))) { v = true; break; }
+      }
+    } catch {}
+  }
+  memoHuella.set(k, { at: Date.now(), v });
+  return v;
+}
+
+// ¿La granja ya traía historia con otras cuentas (alguna con un día anterior)? Si todas las cuentas
+// son de hoy es una instalación nueva: se leen todas a la vez y ninguna es «comprada hoy».
+export function granjaConHistoria(sodCuentas, id, session) {
+  return Object.entries(sodCuentas || {}).some(([k, x]) => k !== id && x && (x.prev || (x.day && x.day < session)));
+}
+
+// Una evaluación que la granja ve por primera vez, con la granja ya funcionando y sin ninguna
+// huella de otro día, es una cuenta comprada hoy: su sesión de hoy empieza en el saldo del plan.
+// La primera lectura no sirve: la cuenta pudo operar antes de que la granja la leyera, y el
+// historial (que solo guarda lo que el bróker devolvió con esa cuenta activa) no tiene esos trades.
+// Devuelve el saldo del plan, o null si esta cuenta no cumple.
+export function inicioCuentaNueva(id, s, sodCuentas, { session, huella = null } = {}) {
+  if (!s || s.day !== session || s.gone || s.prev) return null;
+  if (s.type && s.type !== 'eval') return null;
+  if (esInicioFirme(s.sesionFuente)) return null;
+  if (!finito(s.inicio) || !(s.inicio > 0)) return null;
+  if (!granjaConHistoria(sodCuentas, id, session)) return null;
+  if (typeof huella === 'function' && huella()) return null;
+  return s.inicio;
+}
+
+export function cuentasNuevasHoy(dir, now = Date.now(), store = null) {
+  const session = diaSesion(now);
+  let sod = null;
+  try { sod = JSON.parse(fs.readFileSync(path.join(dir, 'sod.json'), 'utf8')); } catch { return {}; }
+  const cuentas = (sod && sod.accounts) || {};
+  const out = {};
+  for (const [id, s] of Object.entries(cuentas)) {
+    const plan = inicioCuentaNueva(id, s, cuentas, { session, huella: () => huellaPrevia(dir, session, id, store) });
+    if (plan != null) out[id] = plan;
+  }
+  return out;
+}
+
 // Una primera lectura tardía no se queda congelada: si más tarde hay saldo de sesión
 // del bróker o trades netos del bróker, se corrige el inicio.
 export function corregirInicioProvisional(inicio, { balance, trades, sessionStart } = {}) {
-  if (!inicio || !esInicioProvisional(inicio.fuente || inicio.sesionFuente)) return null;
+  if (!inicio || inicio.prev || !esInicioProvisional(inicio.fuente || inicio.sesionFuente)) return null;
   const anterior = inicio.bal ?? inicio.balance;
   if (typeof sessionStart === 'number' && Number.isFinite(sessionStart)) {
     const bal = r2(sessionStart);
@@ -66,13 +141,11 @@ function inicioPara(inicios, id) {
   return null;
 }
 
-// Si ya hay foto de esta sesión, no se mueve, salvo una «primera lectura»
-// tardía: esa se corrige con el saldo de sesión del bróker o con saldo − suma
-// de trades netos. Si no hay foto, se usa el saldo que el servidor ya vio al
-// empezar (sod / startOfDay), si no es también una primera lectura. Si no hay,
-// y todos los trades de la sesión son del bróker y netos, el inicio es saldo −
-// suma. Si no, la primera lectura de esta sesión.
-export function aplicarLectura(store, { id, balance, now = Date.now(), trades = null, inicioConocido = null } = {}) {
+// Si ya hay foto de esta sesión, no se mueve, salvo que llegue una fuente más firme (ver RANGO):
+// saldo de sesión del bróker > cuenta nueva de hoy (saldo del plan) > saldo que el servidor ya vio
+// al empezar > saldo − trades netos del bróker > primera lectura. Si no hay foto, se crea con la
+// más firme que haya.
+export function aplicarLectura(store, { id, balance, now = Date.now(), trades = null, inicioConocido = null, inicioNueva = null } = {}) {
   const session = diaSesion(now);
   const idKey = String(id || '');
   const vacio = { session, sessionStartBalance: null, sessionPnl: null, fuente: null, creado: false };
@@ -81,35 +154,37 @@ export function aplicarLectura(store, { id, balance, now = Date.now(), trades = 
   const porDia = (cuentas[idKey] ||= {});
   let snap = porDia[session];
   let creado = false;
-  if (snap && typeof snap.balance === 'number' && Number.isFinite(snap.balance)) {
-    const corr = corregirInicioProvisional(snap, { balance, trades, sessionStart: inicioConocido });
-    if (corr) {
-      snap = porDia[session] = { balance: corr.bal, at: new Date(now).toISOString(), fuente: corr.fuente, corregidoDe: snap.balance };
-      creado = true;
+  let start = null;
+  let fuente = null;
+  if (finito(inicioNueva)) {
+    start = r2(inicioNueva);
+    fuente = FUENTE_CUENTA_NUEVA;
+  } else if (finito(inicioConocido)) {
+    start = r2(inicioConocido);
+    fuente = 'saldo ya visto al empezar la sesión';
+  } else {
+    const recon = inicioReconstruido(balance, trades);
+    if (recon != null) {
+      start = recon;
+      fuente = 'saldo menos trades del bróker';
+    } else if (finito(balance)) {
+      start = r2(balance);
+      fuente = 'primera lectura';
     }
   }
-  if (!snap || typeof snap.balance !== 'number' || !Number.isFinite(snap.balance)) {
-    let start = null;
-    let fuente = null;
-    if (typeof inicioConocido === 'number' && Number.isFinite(inicioConocido)) {
-      start = r2(inicioConocido);
-      fuente = 'saldo ya visto al empezar la sesión';
-    } else {
-      const recon = inicioReconstruido(balance, trades);
-      if (recon != null) {
-        start = recon;
-        fuente = 'saldo menos trades del bróker';
-      } else if (typeof balance === 'number' && Number.isFinite(balance)) {
-        start = r2(balance);
-        fuente = 'primera lectura';
-      }
-    }
+  const hayFoto = snap && finito(snap.balance);
+  if (!hayFoto) {
     if (start == null) return vacio;
     snap = porDia[session] = { balance: start, at: new Date(now).toISOString(), fuente };
     creado = true;
+  } else if (start != null && rangoFuente(fuente) > rangoFuente(snap.fuente)) {
+    const nuevo = { balance: start, at: new Date(now).toISOString(), fuente };
+    if (r2(snap.balance) !== start) nuevo.corregidoDe = snap.balance;
+    snap = porDia[session] = nuevo;
+    creado = true;
   }
   const sessionStartBalance = snap.balance;
-  const sessionPnl = typeof balance === 'number' && Number.isFinite(balance) ? r2(balance - sessionStartBalance) : null;
+  const sessionPnl = finito(balance) ? r2(balance - sessionStartBalance) : null;
   return { session, sessionStartBalance, sessionPnl, fuente: snap.fuente, creado };
 }
 
@@ -136,7 +211,7 @@ export function iniciosConocidos(dir, state, now = Date.now()) {
     for (const [id, s] of Object.entries((sod && sod.accounts) || {})) {
       if (!s || s.day !== session || typeof s.bal !== 'number' || !Number.isFinite(s.bal)) continue;
       // Una primera lectura tardía no manda sobre los trades del bróker.
-      if (esInicioProvisional(s.sesionFuente)) continue;
+      if (esInicioProvisional(s.sesionFuente) && !s.prev) continue;
       out[id] = s.bal;
     }
   } catch {}
@@ -157,7 +232,7 @@ export function tradesHistorial(dir, session, id) {
   return keys.flatMap(k => ((cuentas[k] && cuentas[k].trades) || []).map(t => ({ ...t, cuenta: t.cuenta || k })));
 }
 
-export function anotarCuentas(respuesta, store, { now = Date.now(), inicios = {}, leerTrades = null } = {}) {
+export function anotarCuentas(respuesta, store, { now = Date.now(), inicios = {}, nuevas = {}, leerTrades = null } = {}) {
   if (!respuesta || !Array.isArray(respuesta.accounts)) return { respuesta, cambio: false };
   const session = diaSesion(now);
   let cambio = false;
@@ -167,12 +242,13 @@ export function anotarCuentas(respuesta, store, { now = Date.now(), inicios = {}
     const balance = a && typeof a.balance === 'number' && Number.isFinite(a.balance) ? a.balance : null;
     const ya = store.cuentas && store.cuentas[id] && store.cuentas[id][session];
     const inicioConocido = inicioPara(inicios, id);
+    const inicioNueva = inicioPara(nuevas, id);
     let trades = null;
-    const provisional = !ya || typeof ya.balance !== 'number' || esInicioProvisional(ya.fuente);
-    if (provisional && typeof leerTrades === 'function') {
+    const provisional = !ya || typeof ya.balance !== 'number' || rangoFuente(ya.fuente) < 2;
+    if (provisional && inicioNueva == null && typeof leerTrades === 'function') {
       try { trades = leerTrades(id, session); } catch { trades = null; }
     }
-    const r = aplicarLectura(store, { id, balance, now, trades, inicioConocido });
+    const r = aplicarLectura(store, { id, balance, now, trades, inicioConocido, inicioNueva });
     if (r.creado) cambio = true;
     if (r.sessionStartBalance == null) return a;
     return { ...a, session: r.session, sessionStartBalance: r.sessionStartBalance, sessionPnl: r.sessionPnl, sessionFuente: r.fuente, sessionFiable: true };
@@ -184,9 +260,11 @@ export function aplicarEnRespuesta(respuesta, { dir, state, now = Date.now() } =
   if (!respuesta || !Array.isArray(respuesta.accounts) || !dir) return respuesta;
   const store = leerStore(dir);
   const inicios = iniciosConocidos(dir, state, now);
+  const nuevas = cuentasNuevasHoy(dir, now, store);
   const anotado = anotarCuentas(respuesta, store, {
     now,
     inicios,
+    nuevas,
     leerTrades: (id, session) => tradesHistorial(dir, session, id),
   });
   if (anotado.cambio) guardarStore(dir, store);
@@ -194,15 +272,17 @@ export function aplicarEnRespuesta(respuesta, { dir, state, now = Date.now() } =
 }
 
 // Inicio del día de una evaluación que la granja ve por primera vez.
-// Manda el saldo de sesión del bróker. Si no viene, y hay trades netos del bróker,
-// el inicio es saldo − suma. Si no, la primera lectura (el P&L del día queda en 0
-// hasta que el saldo se mueva). El saldo del plan no sirve: una eval ya existente
-// que entra a la granja a mitad de semana no empezó el día en 25.000.
-// Una primera lectura tardía (la granja vio la cuenta después de trades de hoy)
-// se corrige después con corregirInicioProvisional.
-export function inicioDiaNuevaEval({ balance, sessionStart, trades } = {}) {
+// Manda el saldo de sesión del bróker. Si no viene y la granja no tiene huella de esta cuenta
+// en otro día, es una cuenta de hoy: empieza en el saldo del plan (la primera lectura puede
+// llegar después de trades que el historial no tiene). Con huella previa (una cuenta que ya
+// operó otro día): saldo − trades netos del bróker, y si no, la primera lectura.
+export function inicioDiaNuevaEval({ balance, sessionStart, trades, planStart, huella = false } = {}) {
   if (typeof sessionStart === 'number' && Number.isFinite(sessionStart)) {
     return { bal: r2(sessionStart), fuente: 'saldo de sesión del bróker', fiable: true };
+  }
+  // Cuenta comprada hoy (la granja ya traía otras cuentas y no sabía de esta): empieza en el saldo del plan.
+  if (finito(planStart) && planStart > 0 && !huella) {
+    return { bal: r2(planStart), fuente: FUENTE_CUENTA_NUEVA, fiable: true };
   }
   const recon = inicioReconstruido(balance, trades);
   if (recon != null) {
@@ -220,8 +300,8 @@ export function pnlDiaCuenta(netoHist, balance, inicio) {
   return null;
 }
 
-export function registroNuevaEval({ day, balance, sessionStart, planStart, plan, trades } = {}) {
-  const ini = inicioDiaNuevaEval({ balance, sessionStart, trades });
+export function registroNuevaEval({ day, balance, sessionStart, planStart, plan, trades, huella = false } = {}) {
+  const ini = inicioDiaNuevaEval({ balance, sessionStart, trades, planStart, huella });
   return {
     day, bal: ini.bal, inicio: planStart, planSaldo: plan, plan, lastBal: balance,
     sesionFuente: ini.fuente, sesionFiable: ini.fiable,
