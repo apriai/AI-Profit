@@ -97,9 +97,10 @@ var label bPDL = na
 var label bONH = na
 var label bONL = na
 
+// The line stays at y. The label is only the name ("Overnight High"), not the price.
 drawLabel(label old, float y, string txt, color c, bool show) =>
     label.delete(old)
-    show and showLbl and not na(y) ? label.new(bar_index + lblOff, y, txt + "  " + str.tostring(y, format.mintick), xloc = xloc.bar_index, style = label.style_none, textcolor = c, size = size.small) : label(na)
+    show and showLbl and not na(y) ? label.new(bar_index + lblOff, y, txt, xloc = xloc.bar_index, style = label.style_none, textcolor = c, size = size.small) : label(na)
 
 if barstate.islast
     bPDH := drawLabel(bPDH, pdh, "Yesterday High", cPD, showPD)
