@@ -196,7 +196,8 @@ bool sP2_Top = sameLvl(spyPW2, ySPW2, spyTop, ySTop)
 bool sW2same = sameLvl(spyCW2, ySCW2, spyPW2, ySPW2)
 
 // An empty Wall 2 draws nothing. One that lands on a drawn level is named there instead.
-bool vacioNq(float etf, float y) =>
+// Pine v6: no return type before the name. `bool vacioNq(...) =>` is read as a method and does not compile.
+vacioNq(float etf, float y) =>
     not (etf > 0) and not (y > 0)
 bool clashQCW2 = vacioNq(qqqCW2, yQCW2) or qC2_CW or qC2_PW or qC2_Top
 bool clashQPW2 = vacioNq(qqqPW2, yQPW2) or qP2_CW or qP2_PW or qP2_Top
