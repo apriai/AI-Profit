@@ -5871,7 +5871,7 @@ function liveRun(s){const st=s.steps||[],k=s.step||0,nm=(s.strategy&&s.strategy.
  else{const nx=st[k];tl+=`<div><small>Paso ${k}/${st.length||1}</small><b class="${k?"ok":""}">${k?"Movido ✓":"Sin mover"}</b></div><div class=w><small>Siguiente</small><b>${nx?"+"+fm(nx.triggerUsd)+" → protege +"+fm(nx.lockUsd)+(nx.lockPts>0&&nx.lockPts<=1?" ("+lt(nx.lockPts)+" ticks)":nx.lockPts===0?" (entrada)":""):"— (último)"}</b></div>`}
  const nomCta=(s.account&&s.account.name)||"";
  return `<div class=hd><div class=t><b>Estrategia: ${nm}</b><span class="sd ${s.side==="long"?"l":"s"}">${s.side==="long"?"COMPRA":"VENTA"} de ${s.qty} contratos</span></div><div class=ac>${acct||""}${nomCta?` <span class=tlAT>${nomCta}</span>`:""}</div></div>
-${(notaCurso&&Date.now()<notaHasta)?`<div class=lat data-encurso>${notaCurso}</div>`:""}${window.__tlViz?window.__tlViz(s):""}<button type=button class="act addBtn" data-add aria-expanded="${window.__tlAddOpen?"true":"false"}">Agregar/Promediar</button><div class="addWrap${window.__tlAddOpen?" open":""}" data-addwrap><div class=addInner><div class=addCard data-addcard></div></div></div><button type=button class="act" data-stop>Detener y cerrar posición</button><div class=kv>${tl}</div>${s.alerta?`<div class=al>${s.alerta}</div>`:""}${window.__tlLogs?window.__tlLogs((s.fuenteLider?`<div class=src>fuente <b>${s.fuenteLider}</b> (${s.fuenteModo||""})</div>`:"")+latHTML(s.latency)+`<div class=lg>${(s.log||[]).slice(-5).join("\n")}</div>`):latHTML(s.latency)}`}
+${(notaCurso&&Date.now()<notaHasta)?`<div class=lat data-encurso>${notaCurso}</div>`:""}${window.__tlViz?window.__tlViz(s):""}<button type=button class="act addBtn" data-add aria-expanded="${window.__tlAddOpen?"true":"false"}">Agregar/Promediar</button><div class="addWrap${window.__tlAddOpen?" open":""}" data-addwrap><div class=addInner><div class=addCard data-addcard></div></div></div><button type=button class="act" data-stop>Cerrar operación</button>${window.__tlAddOpen?`<details class="addMore" data-tradedetail><summary>Ver detalle</summary><div class="addMoreInner" data-tradebits>`:`<div data-tradebits>`}<div class=kv>${tl}</div>${s.alerta?`<div class=al>${s.alerta}</div>`:""}${window.__tlLogs?window.__tlLogs((s.fuenteLider?`<div class=src>fuente <b>${s.fuenteLider}</b> (${s.fuenteModo||""})</div>`:"")+latHTML(s.latency)+`<div class=lg>${(s.log||[]).slice(-5).join("\n")}</div>`):latHTML(s.latency)}${window.__tlAddOpen?"</div></details>":"</div>"}`}
 async function poll(){clearTimeout(pollT);if(!on)return;let sigue=phase==="running";try{const s=await J("/api/colchon/status");if(!s||s.state==null)return;if(s.state==="running"){esperaResumen=0;avisoResumen="";live.style.display="block";live.innerHTML=liveRun(s);const stop=live.querySelector("[data-stop]");if(stop)stop.onclick=async()=>{try{await J("/api/colchon/stop",{flatten:true})}catch(e){}poll()};if(window.__tlAgregarMontar)window.__tlAgregarMontar(live,s);sigue=true;return}if(phase!=="running"){sigue=false;return}let sm=null;try{sm=await J("/api/colchon/summary")}catch(e){}const cerrado=s.state==="done"||s.state==="stopped";const deEstado=s.summary&&s.summary.direccion&&(!s.startedAt||!s.summary.inicio||s.summary.inicio===s.startedAt)?s.summary:null;const propio=deEstado||(sm&&sm.direccion&&s.startedAt&&sm.inicio===s.startedAt?sm:null);if(propio){esperaResumen=0;sigue=false;if(avisoResumen)propio.aviso=avisoResumen;const celebrar=propio.fin!==lastSum&&(!window.__tlSumNew||!!window.__tlSumNew(propio));if(propio.fin)lastSum=propio.fin;showSummary(propio);if(celebrar){try{window.__tlCelebrate&&window.__tlCelebrate(propio)}catch(e){}}if(propio.pnlFinalAprox&&window.__tlRefrescarAprox)window.__tlRefrescarAprox(propio)}else if(cerrado){if(!esperaResumen)esperaResumen=Date.now();if(!avisoResumen&&Date.now()-esperaResumen<15000){sigue=true;return}const inicio=s.startedAt||null;esperaResumen=0;sigue=false;const motivo=(s.state==="stopped"||s.reason==="stop")?"Detenido manualmente":s.reason==="tp"?"Take profit":s.reason==="sl"?"Stop loss":"La posición se cerró";showSummary({direccion:s.side==="long"?"COMPRA":s.side==="short"?"VENTA":"—",tamano:(s.qty&&s.symbol)?s.qty+" "+s.symbol:"—",motivo,estrategia:(s.strategy&&s.strategy.name)||"Operación",modo:s.mode||"",pnlFinalUSD:typeof s.pnl==="number"?s.pnl:0,pnlFinalAprox:true,provisional:true,inicio,fin:inicio||"cierre",aviso:avisoResumen||""});if(inicio){const t0=Date.now();(async function tick(){if(phase!=="summary"||Date.now()-t0>15000)return;let nx=null;try{nx=await J("/api/colchon/summary")}catch(e){}if(phase!=="summary")return;if(nx&&nx.direccion&&nx.inicio===inicio){const celebrar=nx.fin!==lastSum&&(!window.__tlSumNew||!!window.__tlSumNew(nx));if(nx.fin)lastSum=nx.fin;if(avisoResumen)nx.aviso=avisoResumen;showSummary(nx);if(celebrar){try{window.__tlCelebrate&&window.__tlCelebrate(nx)}catch(e){}}if(nx.pnlFinalAprox&&window.__tlRefrescarAprox)window.__tlRefrescarAprox(nx);return}setTimeout(tick,400)})()}}else if(s.summary==null){if(!esperaResumen)esperaResumen=Date.now();if(Date.now()-esperaResumen<15000){sigue=true;return}esperaResumen=0;sigue=false;live.style.display="none";setPhase("off")}else{esperaResumen=0;sigue=false;live.style.display="none";setPhase("off")}}catch(e){sigue=phase==="running"}finally{if(sigue&&phase==="running"&&on)pollT=setTimeout(poll,1000)}}
 function showSummary(m){setPhase("summary");const l=m.latencia,aviso=m.aviso||avisoResumen;live.style.display="block";live.innerHTML=`<div class=h><span>Resumen · ${m.estrategia||"Operación"}</span><span>${window.__tlAcctT?window.__tlAcctT(m.modo||""):(m.modo||"")}</span></div>
 ${aviso?`<div class=lat data-aviso>${aviso}</div>`:""}
@@ -6570,6 +6570,30 @@ setTimeout(hook,600);})();</script>
 #prLive .addActs .cancel{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#fff}
 #prLive .addActs .go{border:0;background:linear-gradient(180deg,#e8f86a,#cdea1d);color:#161408}
 #prLive .addActs .go:disabled{opacity:.38;cursor:not-allowed}
+#prLive .addHero{margin-top:8px}
+#prLive .addHero .who{font-size:13.5px;font-weight:800;letter-spacing:-.02em;color:#fff;line-height:1.25}
+#prLive .addHero .who b{color:#cdea1d}
+#prLive .addHero .sub{margin-top:3px;font-size:11.5px;line-height:1.35;color:rgba(255,255,255,.62)}
+#prLive .addMetrics{display:grid;grid-template-columns:1.2fr .9fr .9fr;gap:6px;margin-top:8px}
+#prLive .addMetrics div{background:rgba(8,5,16,.45);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:8px 8px 7px;min-width:0}
+#prLive .addMetrics span{display:block;font-size:9.5px;letter-spacing:.7px;text-transform:uppercase;color:rgba(255,255,255,.42)}
+#prLive .addMetrics b{display:block;margin-top:3px;font-size:13px;font-weight:800;letter-spacing:-.03em;color:#fff;white-space:nowrap}
+#prLive .addMetrics b.gold{color:#ffe7a3}#prLive .addMetrics b.lime{color:#cdea1d}#prLive .addMetrics b.red{color:#ff8a9a}
+#prLive .addChips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+#prLive .addChips i{font-style:normal;font-size:10px;font-weight:700;padding:3px 8px;border-radius:999px;border:1px solid rgba(255,255,255,.12)}
+#prLive .addChips i.ok{color:#d8f44a;border-color:rgba(205,234,29,.35)}
+#prLive .addChips i.warn{color:#ffe7a3;border-color:rgba(255,216,107,.35)}
+#prLive .addChips i.bad{color:#ffd0d8;border-color:rgba(255,77,109,.4)}
+#prLive .addCard .addActs{margin-top:10px}
+#prLive .addMore{margin-top:8px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.03);border-radius:12px}
+#prLive .addMore summary{list-style:none;cursor:pointer;padding:8px 10px;font:700 11.5px Inter,system-ui;color:rgba(255,255,255,.78);display:flex;align-items:center;justify-content:space-between;gap:8px}
+#prLive .addMore summary::-webkit-details-marker{display:none}
+#prLive .addMore summary:after{content:"▾";opacity:.55;font-size:11px}
+#prLive .addMore[open] summary:after{content:"▴"}
+#prLive .addMoreInner{padding:0 10px 10px}
+#prLive .addMoreInner .prev{margin-top:0}
+#prLive .addMoreInner .kv{margin-top:8px}
+#prLive .addMoreInner .tlLogB{margin-top:8px}
 </style>
 <script type="module">import { compute } from '/agregar-promediar.mjs'; window.__tlAgregarCalc = compute;</script>
 <script>
@@ -6616,7 +6640,29 @@ setTimeout(hook,600);})();</script>
     var card = live.querySelector("[data-addcard]"), btn = live.querySelector("[data-add]"), wrap = live.querySelector("[data-addwrap]");
     if (!card || !btn || !wrap) return;
     btn.onclick = function (ev) { ev.preventDefault(); window.__tlAddOpen = !window.__tlAddOpen; window.__tlAgregarMontar(live, s); };
-    if (!window.__tlAddOpen) { wrap.classList.remove("open"); btn.setAttribute("aria-expanded", "false"); card.innerHTML = ""; return; }
+    function colocarDetalle(extraHtml) {
+      var bits = live.querySelector("[data-tradebits]");
+      if (!bits) return;
+      var det = live.querySelector("[data-tradedetail]");
+      if (window.__tlAddOpen) {
+        if (!det) {
+          det = document.createElement("details");
+          det.className = "addMore";
+          det.setAttribute("data-tradedetail", "");
+          det.innerHTML = "<summary>Ver detalle</summary><div class=addMoreInner></div>";
+          bits.parentNode.insertBefore(det, bits);
+          det.querySelector(".addMoreInner").appendChild(bits);
+        }
+        var inner = det.querySelector(".addMoreInner");
+        var slot = inner.querySelector("[data-adddetalle]");
+        if (!slot) { slot = document.createElement("div"); slot.setAttribute("data-adddetalle", ""); inner.insertBefore(slot, bits); }
+        slot.innerHTML = extraHtml || "";
+      } else if (det) {
+        det.parentNode.insertBefore(bits, det);
+        det.remove();
+      }
+    }
+    if (!window.__tlAddOpen) { wrap.classList.remove("open"); btn.setAttribute("aria-expanded", "false"); card.innerHTML = ""; colocarDetalle(""); return; }
     wrap.classList.add("open"); btn.setAttribute("aria-expanded", "true");
     var sym = s.symbol === "NQ" ? "NQ" : "MNQ", lim = limites(s);
     var opts = sym === "NQ" ? (lim.plan === "50K" ? [1, 2] : [1]) : [1, 2, 5, 10];
@@ -6627,8 +6673,11 @@ setTimeout(hook,600);})();</script>
       r = window.__tlAgregarCalc({ symbol: sym, plan: lim.plan, side: s.side, qty: s.qty, avg: s.entry, sl: s.sl, tp: tp, addQty: addQty, addPrice: s.price, live: s.price, riskMode: "keep", tpMode: "keep", comm: sym === "NQ" ? 3.5 : 1, ddlLeft: lim.ddlLeft, ddLeft: lim.ddLeft });
     }
     var riesgo = !r ? "—" : (r.slKind === "lock" ? ("protege " + money(r.realLock)) : money(r.realRisk));
-    var prev = r ? '<div class=prev><div class=row><span>Agrega</span><b>' + addQty + " " + sym + " @ " + px(s.price) + " · mercado</b></div><div class=row><span>Promedio nuevo</span><b class=gold>" + px(r.avgExact) + "</b></div><div class=row><span>SL nuevo</span><b class=red>" + px(r.sl) + "</b></div><div class=row><span>Riesgo</span><b>" + riesgo + "</b></div><div class=row><span>TP nuevo</span><b class=lime>" + px(r.tp) + "</b></div><div class=row><span>Objetivo</span><b class=lime>" + money(r.realTarget) + "</b></div></div>" : '<div class=prev>Esperando entrada, SL y TP…</div>';
-    var badges = r ? '<div class=badges>' + (r.against ? '<i class=warn>En contra</i>' : (r.favor ? '<i class=ok>A favor</i>' : '<i>Mismo precio</i>')) + '<i class="' + (r.Q > r.maxQty ? "bad" : "ok") + '">' + r.Q + " / " + r.maxQty + " " + sym + "</i>" + '<i class="' + ((r.realRisk || 0) > lim.ddlLeft ? "warn" : "ok") + '">DDL ' + money(lim.ddlLeft) + "</i>" + '<i class="' + ((r.realRisk || 0) > lim.ddLeft ? "warn" : "ok") + '">DD ' + money(lim.ddLeft) + "</i></div>" : "";
+    var riesgoCls = !r ? "" : (r.slKind === "lock" ? "lime" : "red");
+    var tono = !r ? "Esperando entrada, SL y TP…" : (r.against ? "En contra del precio de entrada" : (r.favor ? "A favor del precio de entrada" : "Al mismo precio de entrada"));
+    var hero = '<div class=addHero><div class=who>Agregar <b>+' + addQty + " " + sym + '</b> a mercado</div><div class=sub>' + tono + (r ? " · quedarías en " + r.Q + " / " + r.maxQty + " " + sym : "") + "</div></div>";
+    var metrics = r ? '<div class=addMetrics><div><span>Promedio</span><b class=gold>' + px(r.avgExact) + '</b></div><div><span>Riesgo</span><b class="' + riesgoCls + '">' + riesgo + '</b></div><div><span>Objetivo</span><b class=lime>' + money(r.realTarget) + "</b></div></div>" : "";
+    var chips = r ? '<div class=addChips>' + (r.against ? '<i class=warn>En contra</i>' : (r.favor ? '<i class=ok>A favor</i>' : "<i>Mismo precio</i>")) + '<i class="' + (r.Q > r.maxQty ? "bad" : "ok") + '">' + r.Q + " / " + r.maxQty + " " + sym + "</i></div>" : "";
     var aviso = r && r.warnings ? r.warnings.filter(function (w) { return w === "Este SL se pasa de tu daily loss" || w === "Este SL se pasa de tu drawdown"; }) : [];
     function fmtDist(n){if(n==null||!isFinite(n))return "—";var x=Math.round(n*100)/100;return Math.abs(x-Math.round(x))<1e-9?String(Math.round(x)):String(x)}
     var distAhora = (s.price!=null&&s.sl!=null&&isFinite(+s.price)&&isFinite(+s.sl))?Math.abs(+s.price-+s.sl):null;
@@ -6638,7 +6687,9 @@ setTimeout(hook,600);})();</script>
     lineas = lineas.concat(aviso);
     var warn = lineas.length ? '<div class="addWarn show">' + lineas.join("<br>") + "</div>" : "";
     var err = r && r.errors && r.errors[0] ? '<div class="addErr show">' + r.errors[0] + "</div>" : '<div class="addErr" data-adderr></div>';
-    card.innerHTML = '<div class=blk><p class=lb>Agregar contratos ' + sym + '</p><div class=addQty>' + opts.map(function (n) { return '<button type=button data-q="' + n + '" class="' + (n === addQty ? "on" : "") + '">+' + n + "</button>"; }).join("") + "</div></div><div class=blk><p class=lb>Vista previa · mercado</p>" + prev + badges + warn + err + '</div><div class=addActs><button type=button class=cancel data-addx>Cancelar</button><button type=button class=go data-addgo ' + (r && r.ok ? "" : "disabled") + ">Confirmar</button></div>";
+    var detalle = (r ? '<div class=prev><div class=row><span>Agrega</span><b>+' + addQty + " " + sym + " @ " + px(s.price) + " · mercado</b></div><div class=row><span>SL nuevo</span><b class=red>" + px(r.sl) + "</b></div><div class=row><span>TP nuevo</span><b class=lime>" + px(r.tp) + "</b></div><div class=row><span>DDL que te queda</span><b>" + money(lim.ddlLeft) + "</b></div><div class=row><span>DD que te queda</span><b>" + money(lim.ddLeft) + "</b></div></div>" : "") + warn;
+    card.innerHTML = '<div class=blk><p class=lb>Agregar contratos ' + sym + '</p><div class=addQty>' + opts.map(function (n) { return '<button type=button data-q="' + n + '" class="' + (n === addQty ? "on" : "") + '">+' + n + "</button>"; }).join("") + "</div></div>" + hero + metrics + chips + err + '<div class=addActs><button type=button class=cancel data-addx>Cancelar</button><button type=button class=go data-addgo ' + (r && r.ok ? "" : "disabled") + ">Aceptar</button></div>";
+    colocarDetalle(detalle);
     card.querySelectorAll("[data-q]").forEach(function (b) { b.onclick = function (ev) { ev.preventDefault(); addQty = +b.getAttribute("data-q"); window.__tlAgregarMontar(live, s); }; });
     card.querySelector("[data-addx]").onclick = function (ev) { ev.preventDefault(); window.__tlAddOpen = false; window.__tlAgregarMontar(live, s); };
     var go = card.querySelector("[data-addgo]");
