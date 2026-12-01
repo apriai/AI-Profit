@@ -140,7 +140,7 @@ export function gammaBS(S, K, iv, T, r = R) {
 export function gexDe(gamma, oi, spot) { return gamma * oi * 100 * spot * spot * 0.01; }
 
 // Contratos de un vencimiento (clave YYYY-MM-DD), con OI > 0, antes de que expire (1 PM en media sesión).
-export function contratosDeVencimiento(json, ahora, clave) {
+export function contratosDeVencimiento(json, ahora, clave, { vencido = false } = {}) {
   const data = json && json.data;
   const spot = data && Number(data.current_price);
   const lista = data && Array.isArray(data.options) ? data.options : null;
@@ -154,9 +154,15 @@ export function contratosDeVencimiento(json, ahora, clave) {
     if (!(oi > 0)) continue;
     vence = instanteExpira(op.year, op.month, op.day);
     const T = (vence - ahora) / 60000 / MIN_ANIO;
-    if (!(T > 0)) continue;
     const g = Number(crudo.gamma);
     const iv = Number(crudo.iv);
+    // Después de las 16:00 el 0DTE ya venció. Si el guardado no trae el signo, se usa el gamma de CBOE
+    // (no Black-Scholes con un T inventado) para no esperar a las 8:00.
+    if (!(T > 0)) {
+      if (!vencido || !(g > 0)) continue;
+      out.push({ tipo: op.tipo, strike: op.strike, oi, gamma: g, iv: iv > 0 ? iv : 0, T: 1 / MIN_ANIO });
+      continue;
+    }
     out.push({ tipo: op.tipo, strike: op.strike, oi, gamma: g > 0 ? g : 0, iv: iv > 0 ? iv : 0, T });
   }
   return { spot, contratos: out, vence };
@@ -385,8 +391,8 @@ function sinTop2() {
   };
 }
 
-export function nivelesEtf(json, ahora, r = R, claveVence, umbralTop2 = UMBRAL_TOP2) {
-  const { spot, contratos, vence } = contratosDeVencimiento(json, ahora, claveVence || hoyET(ahora));
+export function nivelesEtf(json, ahora, r = R, claveVence, umbralTop2 = UMBRAL_TOP2, extra = {}) {
+  const { spot, contratos, vence } = contratosDeVencimiento(json, ahora, claveVence || hoyET(ahora), { vencido: !!(extra && extra.vencido) });
   if (!contratos.length) return { spot, contratos: 0, call: null, put: null, top: null, call2: null, put2: null, flags: 0, zeroGamma: null, zgMs: 0, vence, ...sinTop2() };
   const porStrike = new Map();
   for (const c of contratos) {
@@ -843,11 +849,13 @@ function leerGuardado(dir) {
     // The original 8 keys must be present. Wall 2 keys may be missing in an older save; fill them with 0.
     const base = ['qqqCall', 'qqqPut', 'qqqTop', 'spyCall', 'spyPut', 'spyTop', 'qqqZG', 'spyZG'];
     if (!base.every(k => Number.isFinite(Number(j.valores[k])))) return null;
+    const clavesSigno = ['qqqTopSign', 'qqqTop2Sign', 'spyTopSign', 'spyTop2Sign'];
+    const faltaSigno = clavesSigno.some(k => !Number.isFinite(Number(j.valores[k])));
     for (const [, k] of INPUTS) {
       if (!Number.isFinite(Number(j.valores[k]))) j.valores[k] = 0;
     }
     const nq = Number(j.nq);
-    return { turno: String(j.turno), at: String(j.at || ''), valores: j.valores, nq: nq > 0 ? nq : null, qqq: {}, spy: {}, qqqMs: 0, spyMs: 0, calculoMs: 0, zgMs: 0, t0: Date.now() };
+    return { turno: String(j.turno), at: String(j.at || ''), valores: j.valores, nq: nq > 0 ? nq : null, qqq: {}, spy: {}, qqqMs: 0, spyMs: 0, calculoMs: 0, zgMs: 0, t0: Date.now(), faltaSigno };
   } catch { return null; }
 }
 function guardar(dir, u) {
@@ -934,11 +942,12 @@ export function crearGexWalls(opts = {}) {
   let reparado = false; // un estudio dañado se quita una sola vez por sesión (no entra en bucle)
   let forzarCalculo = false; // al prender el ojo: mostrar lo guardado y calcular uno fresco
   let anoteOjo = false;
+  let signoAgotado = false; // un guardado sin signo ya se intentó y no había contratos: no se repite cada 15 s
 
   function ojoOn() { try { return visible() !== false; } catch { return true; } }
 
 
-  async function calcular(turno, { reserva = false } = {}) {
+  async function calcular(turno, { reserva = false, vencido = false } = {}) {
     const t0 = ahora();
     const at = new Date(t0).toISOString();
     let qqqP, spyP;
@@ -953,8 +962,8 @@ export function crearGexWalls(opts = {}) {
     const tC = ahora();
     let qqq, spy, zgMs = 0, nota = '';
     try {
-      qqq = nivelesEtf(qqqP.json, t0);
-      spy = nivelesEtf(spyP.json, t0);
+      qqq = nivelesEtf(qqqP.json, t0, R, undefined, UMBRAL_TOP2, { vencido });
+      spy = nivelesEtf(spyP.json, t0, R, undefined, UMBRAL_TOP2, { vencido });
       if (!qqq.contratos && !spy.contratos && reserva) {
         const candidatos = [];
         try { const p = proximoVencimiento(qqqP.json, t0); if (p) candidatos.push(p); } catch {}
@@ -1059,7 +1068,8 @@ export function crearGexWalls(opts = {}) {
       const turno = turnoActual(t, horas);
       const forzar = forzarCalculo;
       // En un feriado o al instalar por primera vez, si no hay niveles guardados, se calculan los del vencimiento más próximo.
-      const toca = forzar || (turno ? turno !== hecho : (arranque && (diaDeMercado(t) || !ultimo)));
+      const quiereSigno = !!(ultimo && ultimo.faltaSigno && !signoAgotado);
+      const toca = forzar || quiereSigno || (turno ? turno !== hecho : (arranque && (diaDeMercado(t) || !ultimo)));
       const verificar = !forzar && ultimo && aplicadoFirma === firma(ultimo) && t - verificado >= (opts.verificarMs || 2 * 60 * 1000);
       if (!toca && !verificar && (!ultimo || aplicadoFirma === firma(ultimo))) return { nada: true };
       // Al prender el ojo: se muestran ya los últimos niveles, aunque el panel o un trade esté abierto.
@@ -1072,7 +1082,7 @@ export function crearGexWalls(opts = {}) {
         if (t < falloHasta) return { espera: true };
         // Antes de bajar, si el estudio aún no tiene lo guardado, se pone para que no se vea vacío mientras calcula.
         if (ultimo && aplicadoFirma !== firma(ultimo)) await escribir('ultimo guardado');
-        const r = await calcular(turno || 'arranque', { reserva: !ultimo });
+        const r = await calcular(turno || 'arranque', { reserva: !ultimo, vencido: quiereSigno });
         if (r.error) { falloHasta = ahora() + (opts.reintentoMs || 2 * 60 * 1000); return r; }
         anotarTop5(opts.dir, r);
         const fijo = await fijarNq(r);
@@ -1084,6 +1094,7 @@ export function crearGexWalls(opts = {}) {
         }
         hecho = turno; arranque = false;
         if (!r.qqq.contratos && !r.spy.contratos) {
+          if (quiereSigno) signoAgotado = true;
           const linea = lineaWalls({ ...r, aplicarMs: null, totalMs: ahora() - r.t0, nota: 'sin opciones 0DTE hoy' });
           anotar(opts.dir, linea);
           estadoTxt = 'pendiente. Hoy no hay opciones 0DTE.';

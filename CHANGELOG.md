@@ -10,6 +10,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.9] — 2026-12-01
+### Corregido
+- **«Gex - Put/Call Walls» ya no se queda con la revisión vieja del gráfico.** save/next sí guardaba la fuente nueva en TradingView, pero al volver a insertar el estudio se pedía `pineVersion: 'last'`. En la PC eso es la revisión que el cliente ya tenía en caché (la de antes de Top GEX 2, inputs hasta `in_53`), no la que acaba de guardar. La granja igual anotaba «instalado v7» y ya no lo reintentaba. Ahora inserta el número de revisión que devolvió el guardado (`metaInfo.pine.version`). Después lee los inputs del estudio nuevo: si falta el último (`in_65`), lo dice en el registro, no lo marca como montado y lo reintenta. Si el registro ya dice montado pero el gráfico no trae ese input, lo reemplaza igual.
+- **Un guardado de antes, sin el signo, no espera a las 8:00.** Si `gex-niveles.json` no trae las claves del signo, se vuelve a calcular. Pasadas las 16:00 se usa el gamma que ya trae CBOE del 0DTE de hoy (no se inventa un tiempo) y se guarda el signo para el reaplicar.
+### Notas
+- El Pine de «Gex - Put/Call Walls» pasa a la versión 8 del manifiesto para que la granja suelte la copia vieja. No cambian colores, estilos, bandas ni órdenes.
+- En `motor/Granja-de-Cuentas-v2.html` solo cambia el texto de respaldo de la versión, `v0.13.9`.
+
 ## [0.13.8] — 2026-11-30
 ### Corregido
 - **El Top GEX del gráfico vuelve a mostrar `(+)` o `(−)`.** En la 0.13.7 el motor ya calculaba el signo y el Pine ya lo pintaba, pero solo lo escribía en TradingView si el estudio devolvía el nombre del input. En Windows esa lista a veces no trae el nombre: los precios de NQ sí se escribían (tienen `in_9`…`in_18` de respaldo) y el signo no, así que se quedaba en 0 y la etiqueta no llevaba paréntesis. Ahora «QQQ Top GEX sign», «QQQ Top GEX 2 sign», «SPY Top GEX sign» y «SPY Top GEX 2 sign» también se escriben por `in_61`…`in_64` cuando el nombre no viene, si el estudio tiene ese input. «Fixed NQ levels» y el reaplicar al reiniciar usan el mismo camino. Un Pine viejo, sin esos inputs, no se toca.
