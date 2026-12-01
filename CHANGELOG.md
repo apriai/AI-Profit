@@ -10,6 +10,18 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.10] — 2026-12-01
+### Corregido
+- **«Gex - Put/Call Walls» ya no parte un strike en dos etiquetas.** El 30 nov 2026, a las 22:43 ET, QQQ Call Wall y QQQ Top GEX eran el strike 657 y el gráfico de NQ dibujó dos letreros: «NQ Call Wall 27,041.50 (657)» y «NQ Top GEX (+) 27,041.25 (657)». En `gex-niveles.json` esos precios eran 27041.5 y 27041.25, un tick de NQ. Ahora Call Wall, Put Wall, Top GEX y los niveles «2» que comparten el strike de QQQ o de SPY salen en una sola línea. El ejemplo queda «NQ Call Wall + Top GEX (+) 🔥 27,041.50  (657)».
+- **Un solo precio de NQ por strike.** `motor/gex-walls.mjs` convierte cada strike una vez. Si el ratio anterior conserva un muro quieto y otro nivel acaba de caer en ese strike, usa el precio que ya estaba, no una segunda cuenta con el ratio redondeado. Un guardado que ya trae los dos precios (27041.50 y 27041.25) se queda con el primero. Lo mismo para SPY.
+- **El Pine también los junta.** Misma línea si el strike del ETF es el mismo o si los precios de NQ están a no más de un tick (0.25). Top GEX 2 sigue sin juntarse con Top GEX 1.
+### Notas
+- El 🔥 sigue cuando dos o más de Call Wall, Put Wall y Top GEX comparten la línea. El ⚡ sigue solo para un nivel «2» encima de una línea ya dibujada (bits 1, 2, 4, 8, 16 y 32). Si pasan las dos cosas, se ven los dos. El `(+)` o `(−)` del Top no cambia.
+- `gex.log` anota el strike unido, por ejemplo `unidos por strike QQQ 657: call + top`. Si los precios de NQ no coincidían, también deja los dos y el que quedó.
+- La prueba usa datos de muestra (strike 657, NQ 27041.50 y 27041.25). No abre TradingView.
+- El Pine de «Gex - Put/Call Walls» pasa a la versión 9 del manifiesto para que el gráfico suelte la copia vieja. No cambia las órdenes.
+- En `motor/Granja-de-Cuentas-v2.html` solo cambia el texto de respaldo de la versión, `v0.13.10`.
+
 ## [0.13.9] — 2026-12-01
 ### Corregido
 - **«Gex - Put/Call Walls» ya no se queda con la revisión vieja del gráfico.** save/next sí guardaba la fuente nueva en TradingView, pero al volver a insertar el estudio se pedía `pineVersion: 'last'`. En la PC eso es la revisión que el cliente ya tenía en caché (la de antes de Top GEX 2, inputs hasta `in_53`), no la que acaba de guardar. La granja igual anotaba «instalado v7» y ya no lo reintentaba. Ahora inserta el número de revisión que devolvió el guardado (`metaInfo.pine.version`). Después lee los inputs del estudio nuevo: si falta el último (`in_65`), lo dice en el registro, no lo marca como montado y lo reintenta. Si el registro ya dice montado pero el gráfico no trae ese input, lo reemplaza igual.

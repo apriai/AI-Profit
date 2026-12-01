@@ -77,7 +77,7 @@ float fxQqqCW2 = input.float(0.0, "NQ: QQQ Call Wall 2", step = 0.25, group = gF
 float fxQqqPW2 = input.float(0.0, "NQ: QQQ Put Wall 2",  step = 0.25, group = gF)
 float fxSpyCW2 = input.float(0.0, "NQ: SPY Call Wall 2", step = 0.25, group = gF)
 float fxSpyPW2 = input.float(0.0, "NQ: SPY Put Wall 2",  step = 0.25, group = gF)
-bool  showBolt = input.bool(true, "Show ⚡ on double-strength levels", group = gE, tooltip = "⚡ = a second strong wall sits on exactly the same strike, so only one line is drawn. The label names it with + (Call Wall + Put Wall 2, Top GEX + Call Wall 2, Call Wall + Top GEX 2).")
+bool  showBolt = input.bool(true, "Show ⚡ on double-strength levels", group = gE, tooltip = "⚡ = a Wall 2 or Top GEX 2 sits on a line already drawn (same ETF strike, or within one NQ tick), so only one line is drawn. The label names it with + (Call Wall + Put Wall 2, Top GEX + Call Wall 2, Call Wall + Top GEX 2).")
 int   qqqFlg   = input.int(0, "QQQ Double flags", minval = 0, maxval = 63, group = gE, tooltip = "Filled by the farm. Bits: 1 Call Wall, 2 Put Wall, 4 Top GEX, 8 Call Wall 2, 16 Put Wall 2, 32 Top GEX 2 on a level already drawn.")
 int   spyFlg   = input.int(0, "SPY Double flags", minval = 0, maxval = 63, group = gE, tooltip = "Filled by the farm. Bits: 1 Call Wall, 2 Put Wall, 4 Top GEX, 8 Call Wall 2, 16 Put Wall 2, 32 Top GEX 2 on a level already drawn.")
 // After every older input on purpose: saved settings of those inputs keep their order.
@@ -152,8 +152,10 @@ float hwS = halfWidth(spyStep, useLive ? sR : spyRatioIn)
 hasBit(int f, int b) =>
     math.floor(f / b) % 2 == 1
 
-sameLvl(float a, float b) =>
-    a > 0 and b > 0 and a == b
+// Same line: equal ETF strike, or NQ prices within one tick (NQ mintick is 0.25).
+// 0 is "no level". Top GEX 2 is never compared with Top GEX 1.
+sameLvl(float etfA, float yA, float etfB, float yB) =>
+    (etfA > 0 and etfB > 0 and etfA == etfB) or (yA > 0 and yB > 0 and math.abs(yA - yB) <= (syminfo.mintick > 0 ? syminfo.mintick : 0.25))
 
 // Wall 2 that landed on this strike. Both: "Call + Put Wall 2".
 w2txt(bool onCall, bool onPut) =>
@@ -171,44 +173,35 @@ t2txt(bool on, int s) =>
 fuego(bool on) =>
     on ? " 🔥" : ""
 
-// Active mode's prices. Live compares ETF strikes; Fixed compares the NQ levels.
-float qCall = useLive ? qqqCW : fxQqqCW
-float qPut  = useLive ? qqqPW : fxQqqPW
-float qTop  = useLive ? qqqTop : fxQqqTop
-float qC2   = useLive ? qqqCW2 : fxQqqCW2
-float qP2   = useLive ? qqqPW2 : fxQqqPW2
-float sCall = useLive ? spyCW : fxSpyCW
-float sPut  = useLive ? spyPW : fxSpyPW
-float sTop  = useLive ? spyTop : fxSpyTop
-float sC2   = useLive ? spyCW2 : fxSpyCW2
-float sP2   = useLive ? spyPW2 : fxSpyPW2
+// ETF strike plus the price that is actually drawn (live conversion, or the fixed NQ input).
+bool qCW_PW  = sameLvl(qqqCW, yQCW, qqqPW, yQPW)
+bool qCW_Top = sameLvl(qqqCW, yQCW, qqqTop, yQTop)
+bool qPW_Top = sameLvl(qqqPW, yQPW, qqqTop, yQTop)
+bool qC2_CW  = sameLvl(qqqCW2, yQCW2, qqqCW, yQCW)
+bool qC2_PW  = sameLvl(qqqCW2, yQCW2, qqqPW, yQPW)
+bool qC2_Top = sameLvl(qqqCW2, yQCW2, qqqTop, yQTop)
+bool qP2_CW  = sameLvl(qqqPW2, yQPW2, qqqCW, yQCW)
+bool qP2_PW  = sameLvl(qqqPW2, yQPW2, qqqPW, yQPW)
+bool qP2_Top = sameLvl(qqqPW2, yQPW2, qqqTop, yQTop)
+bool qW2same = sameLvl(qqqCW2, yQCW2, qqqPW2, yQPW2)
+bool sCW_PW  = sameLvl(spyCW, ySCW, spyPW, ySPW)
+bool sCW_Top = sameLvl(spyCW, ySCW, spyTop, ySTop)
+bool sPW_Top = sameLvl(spyPW, ySPW, spyTop, ySTop)
+bool sC2_CW  = sameLvl(spyCW2, ySCW2, spyCW, ySCW)
+bool sC2_PW  = sameLvl(spyCW2, ySCW2, spyPW, ySPW)
+bool sC2_Top = sameLvl(spyCW2, ySCW2, spyTop, ySTop)
+bool sP2_CW  = sameLvl(spyPW2, ySPW2, spyCW, ySCW)
+bool sP2_PW  = sameLvl(spyPW2, ySPW2, spyPW, ySPW)
+bool sP2_Top = sameLvl(spyPW2, ySPW2, spyTop, ySTop)
+bool sW2same = sameLvl(spyCW2, ySCW2, spyPW2, ySPW2)
 
-bool qCW_PW  = sameLvl(qCall, qPut)
-bool qCW_Top = sameLvl(qCall, qTop)
-bool qPW_Top = sameLvl(qPut, qTop)
-bool qC2_CW  = sameLvl(qC2, qCall)
-bool qC2_PW  = sameLvl(qC2, qPut)
-bool qC2_Top = sameLvl(qC2, qTop)
-bool qP2_CW  = sameLvl(qP2, qCall)
-bool qP2_PW  = sameLvl(qP2, qPut)
-bool qP2_Top = sameLvl(qP2, qTop)
-bool qW2same = sameLvl(qC2, qP2)
-bool sCW_PW  = sameLvl(sCall, sPut)
-bool sCW_Top = sameLvl(sCall, sTop)
-bool sPW_Top = sameLvl(sPut, sTop)
-bool sC2_CW  = sameLvl(sC2, sCall)
-bool sC2_PW  = sameLvl(sC2, sPut)
-bool sC2_Top = sameLvl(sC2, sTop)
-bool sP2_CW  = sameLvl(sP2, sCall)
-bool sP2_PW  = sameLvl(sP2, sPut)
-bool sP2_Top = sameLvl(sP2, sTop)
-bool sW2same = sameLvl(sC2, sP2)
-
-// 0 == 0 still clashes, so an empty Wall 2 draws nothing. A Wall 2 on a drawn level is named there instead.
-bool clashQCW2 = useLive ? (qqqCW2 == qqqCW or qqqCW2 == qqqPW or qqqCW2 == qqqTop) : (fxQqqCW2 == fxQqqCW or fxQqqCW2 == fxQqqPW or fxQqqCW2 == fxQqqTop)
-bool clashQPW2 = useLive ? (qqqPW2 == qqqCW or qqqPW2 == qqqPW or qqqPW2 == qqqTop) : (fxQqqPW2 == fxQqqCW or fxQqqPW2 == fxQqqPW or fxQqqPW2 == fxQqqTop)
-bool clashSCW2 = useLive ? (spyCW2 == spyCW or spyCW2 == spyPW or spyCW2 == spyTop) : (fxSpyCW2 == fxSpyCW or fxSpyCW2 == fxSpyPW or fxSpyCW2 == fxSpyTop)
-bool clashSPW2 = useLive ? (spyPW2 == spyCW or spyPW2 == spyPW or spyPW2 == spyTop) : (fxSpyPW2 == fxSpyCW or fxSpyPW2 == fxSpyPW or fxSpyPW2 == fxSpyTop)
+// An empty Wall 2 draws nothing. One that lands on a drawn level is named there instead.
+bool vacioNq(float etf, float y) =>
+    not (etf > 0) and not (y > 0)
+bool clashQCW2 = vacioNq(qqqCW2, yQCW2) or qC2_CW or qC2_PW or qC2_Top
+bool clashQPW2 = vacioNq(qqqPW2, yQPW2) or qP2_CW or qP2_PW or qP2_Top
+bool clashSCW2 = vacioNq(spyCW2, ySCW2) or sC2_CW or sC2_PW or sC2_Top
+bool clashSPW2 = vacioNq(spyPW2, ySPW2) or sP2_CW or sP2_PW or sP2_Top
 // Bit 16 = put is strictly stronger. Otherwise the call paints the combined Wall 2 (a tie included).
 bool qW2put = qW2same and hasBit(qqqFlg, 16) and not hasBit(qqqFlg, 8)
 bool sW2put = sW2same and hasBit(spyFlg, 16) and not hasBit(spyFlg, 8)
@@ -230,19 +223,20 @@ bool sFirePW = showFire and sPW_Top
 
 // Top GEX 2 uses the same Fixed ± points zone (default 9) as the other lines, drawn at half width.
 // It is never hidden just because it sits near Top GEX 1: that is a different strike, so no ⚡ between them.
+// A one-tick gap does not join Top GEX 2 to Top GEX 1.
 int   top2Need = math.round(top2Min * 100)
 float qT2 = useLive ? qqqTop2 : fxQqqTop2
 float sT2 = useLive ? spyTop2 : fxSpyTop2
 bool  qT2ok = qqqTop2 > 0 and qT2 > 0 and qqqTop2Pct >= top2Need
 bool  sT2ok = spyTop2 > 0 and sT2 > 0 and spyTop2Pct >= top2Need
-bool  qT2_CW = qT2ok and sameLvl(qT2, qCall)
-bool  qT2_PW = qT2ok and sameLvl(qT2, qPut)
-bool  qT2_C2 = qT2ok and sameLvl(qT2, qC2)
-bool  qT2_P2 = qT2ok and sameLvl(qT2, qP2)
-bool  sT2_CW = sT2ok and sameLvl(sT2, sCall)
-bool  sT2_PW = sT2ok and sameLvl(sT2, sPut)
-bool  sT2_C2 = sT2ok and sameLvl(sT2, sC2)
-bool  sT2_P2 = sT2ok and sameLvl(sT2, sP2)
+bool  qT2_CW = qT2ok and sameLvl(qqqTop2, yQTop2, qqqCW, yQCW)
+bool  qT2_PW = qT2ok and sameLvl(qqqTop2, yQTop2, qqqPW, yQPW)
+bool  qT2_C2 = qT2ok and sameLvl(qqqTop2, yQTop2, qqqCW2, yQCW2)
+bool  qT2_P2 = qT2ok and sameLvl(qqqTop2, yQTop2, qqqPW2, yQPW2)
+bool  sT2_CW = sT2ok and sameLvl(spyTop2, ySTop2, spyCW, ySCW)
+bool  sT2_PW = sT2ok and sameLvl(spyTop2, ySTop2, spyPW, ySPW)
+bool  sT2_C2 = sT2ok and sameLvl(spyTop2, ySTop2, spyCW2, ySCW2)
+bool  sT2_P2 = sT2ok and sameLvl(spyTop2, ySTop2, spyPW2, ySPW2)
 bool  qT2onCW = qT2_CW
 bool  qT2onPW = qT2_PW and not qT2_CW
 bool  qT2onC2 = qT2_C2 and not qT2_CW and not qT2_PW and showQCW2
