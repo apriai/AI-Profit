@@ -10,6 +10,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.12] — 2026-12-01
+### Cambiado
+- **Las etiquetas de «Gex - Put/Call Walls» ya no muestran el precio de NQ.** Sigue el nombre, el `(+)` o `(−)`, el 🔥 y el ⚡, y el strike entre paréntesis: «NQ Call Wall + Top GEX (+) 🔥 (657)», «NQ Top GEX (+) (657)», «SPY Put Wall (735)». Call Wall, Put Wall, Top GEX, Zero Gamma, los niveles «2», QQQ y SPY usan la misma etiqueta. La línea y la zona se dibujan en el mismo precio de NQ.
+### Notas
+- El Pine pasa a la versión 11 del manifiesto. No cambia las órdenes.
+- En `motor/Granja-de-Cuentas-v2.html` solo cambia el texto de respaldo de la versión, `v0.13.12`.
+
 ## [0.13.11] — 2026-12-01
 ### Corregido
 - **«Gex - Put/Call Walls» vuelve a compilar.** En la 0.13.10 el gráfico decía `No pude dejar listo Gex - Put/Call Walls` y `"{text}" is not a valid method keyword` en la línea 199. Esa línea era `bool vacioNq(float etf, float y) =>`. Pine v6 lee un tipo delante del nombre como si fuera un método, y `{text}` es la plantilla del mensaje de TradingView, no un texto del script. La función queda `vacioNq(float etf, float y) =>`, igual que las demás. El mismo strike, el 🔥, el ⚡ y el `(+)` / `(−)` no cambian.
