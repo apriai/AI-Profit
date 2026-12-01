@@ -26,8 +26,8 @@ assert.ok(!HORAS_ET.includes('16:30'));
 assert.match(CABECERAS['User-Agent'], /Chrome\/130/);
 assert.equal(CABECERAS.Referer, 'https://www.cboe.com/');
 assert.equal(CABECERAS.Origin, 'https://www.cboe.com');
-assert.match(URLS.QQQ, /options\/QQQ\.json$/);
-assert.match(URLS.SPY, /options\/SPY\.json$/);
+assert.equal(URLS.QQQ, 'https://cdn-api.cboe.com/api/global/delayed_quotes/options/QQQ.json');
+assert.equal(URLS.SPY, 'https://cdn-api.cboe.com/api/global/delayed_quotes/options/SPY.json');
 
 // Media sesión: el día después de Thanksgiving vence a la 1:00 PM ET (18:00 UTC). Un día normal, 4:00 PM.
 assert.equal(new Date(instanteExpira(2026, 11, 27)).toISOString(), '2026-11-27T18:00:00.000Z');

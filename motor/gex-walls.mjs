@@ -28,9 +28,10 @@ export function horasEntre(desde, hasta, cadaMin) {
   return out;
 }
 export const HORAS_ET = horasEntre(HORARIO.desde, HORARIO.hasta, HORARIO.cadaMin);
+// CBOE sirve las cadenas en cdn-api.cboe.com. El host viejo cdn.cboe.com responde 307 a esta misma ruta.
 export const URLS = {
-  QQQ: 'https://cdn.cboe.com/api/global/delayed_quotes/options/QQQ.json',
-  SPY: 'https://cdn.cboe.com/api/global/delayed_quotes/options/SPY.json',
+  QQQ: 'https://cdn-api.cboe.com/api/global/delayed_quotes/options/QQQ.json',
+  SPY: 'https://cdn-api.cboe.com/api/global/delayed_quotes/options/SPY.json',
 };
 // Cotización sincronizada, sin clave. QQQ y SPY salen en vivo; NQ=F en Yahoo va ~10 min atrás, así que no se
 // empareja su regularMarketPrice con el ETF en vivo: o el ETF está fresco junto al NQ del gráfico, o se alinean

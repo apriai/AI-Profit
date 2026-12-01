@@ -13,8 +13,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 ## [0.13.15] — 2026-12-01
 ### Cambiado
 - **Las estrategias propias se quitan con una × dentro del selector.** Al abrir la lista, cada estrategia propia (✦) lleva una × a la derecha. Las de serie no. Pide confirmación y usa el mismo borrado de siempre (`DELETE /api/estrategias-propias`). Si borras la que estaba elegida, queda Evaluación. El recuadro cerrado se ve igual que antes.
+### Corregido
+- **La granja baja las cadenas de opciones de CBOE en `cdn-api.cboe.com`.** El host anterior, `cdn.cboe.com/api/global/delayed_quotes/options/QQQ.json` (y el de SPY), ahora responde 307 y manda a `cdn-api.cboe.com` con la misma ruta. Node sigue esa redirección, pero la granja ya no depende de ella: pastilla del GEX y «Gex - Put/Call Walls» usan el host nuevo. El JSON no cambió (`data.options`, `current_price`, `timestamp`, `last_trade_time`). Las etiquetas siguen sin mostrar un precio de NQ.
 ### Notas
 - No cambia las órdenes ni las estrategias de serie.
+- La prueba del GEX usa datos de muestra y comprueba las URL. Una verificación en vivo, desde otra red, confirmó que el JSON nuevo se calcula bien (SPY y QQQ 0DTE).
 - En `motor/Granja-de-Cuentas-v2.html` el texto de respaldo de la versión pasa a `v0.13.15`.
 
 ## [0.13.14] — 2026-12-01
