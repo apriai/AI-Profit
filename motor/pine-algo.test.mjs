@@ -486,7 +486,7 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
   assert.equal(primero.algos.find(a => a.nombre === 'Gex - Put/Call Walls').estado, 'instalado');
   assert.deepEqual(avisos, [{ nombre: 'Gex - Put/Call Walls', studyId: 'Nw9', visible: false }]);
   const disco = JSON.parse(fs.readFileSync(path.join(dirStuck, 'algo-tv.json'), 'utf8'));
-  assert.equal(disco.algos['Gex - Put/Call Walls'].montado, '9');
+  assert.equal(disco.algos['Gex - Put/Call Walls'].montado, '10');
   assert.equal(disco.algos['Gex - Put/Call Walls'].studyId, 'Nw9');
   assert.equal(disco.algos['Profito Algoritmo'].studyId, 'p1');
   const antes = codigos.length;

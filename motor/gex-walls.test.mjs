@@ -493,7 +493,7 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   assert.doesNotMatch(pineTxt, /\t/);
   // El manifiesto sube de versión: con la misma versión el instalador no reinstala el Pine (plan «nada»).
   const man2 = JSON.parse(fs.readFileSync(new URL('./pine/manifest.json', import.meta.url), 'utf8'));
-  assert.equal(man2.find(m => m.nombre === GEX_WALLS_NOMBRE).version, '9');
+  assert.equal(man2.find(m => m.nombre === GEX_WALLS_NOMBRE).version, '10');
   // El precio dibujado en Fixed no sigue el ratio vivo. La etiqueta sigue usando el strike del ETF.
   assert.match(pineTxt, /halfWidth\(qqqStep, useLive \? qR : qqqRatioIn\)/);
   assert.match(pineTxt, /halfWidth\(spyStep, useLive \? sR : spyRatioIn\)/);

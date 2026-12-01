@@ -1,0 +1,31 @@
+# Revisa el Pine antes de mezclar. No compila en TradingView: mira el fuente.
+# Caza una función con tipo delante del nombre (Pine v6: «is not a valid method keyword»)
+# y un {hueco} fuera de un texto. No abre el gráfico.
+name: Revisar Pine
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  pine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Sintaxis del Pine y pruebas del GEX
+        run: |
+          node motor/pine-sintaxis.test.mjs
+          node motor/gex-walls.test.mjs
+          node motor/pine-algo.test.mjs
+          node motor/version-api.test.mjs
+          node motor/apertura-celebracion.test.mjs

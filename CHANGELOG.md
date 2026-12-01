@@ -10,6 +10,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.11] — 2026-12-01
+### Corregido
+- **«Gex - Put/Call Walls» vuelve a compilar.** En la 0.13.10 el gráfico decía `No pude dejar listo Gex - Put/Call Walls` y `"{text}" is not a valid method keyword` en la línea 199. Esa línea era `bool vacioNq(float etf, float y) =>`. Pine v6 lee un tipo delante del nombre como si fuera un método, y `{text}` es la plantilla del mensaje de TradingView, no un texto del script. La función queda `vacioNq(float etf, float y) =>`, igual que las demás. El mismo strike, el 🔥, el ⚡ y el `(+)` / `(−)` no cambian.
+### Notas
+- La prueba nueva (`motor/pine-sintaxis.test.mjs`, en CI) mira el fuente. Falla si una función lleva el tipo delante del nombre, o si hay un `{hueco}` o una comilla invertida fuera de un texto. No compila el Pine en TradingView y no abre el gráfico.
+- El Pine pasa a la versión 10 del manifiesto para que el gráfico suelte la copia que no compilaba.
+- En `motor/Granja-de-Cuentas-v2.html` solo cambia el texto de respaldo de la versión, `v0.13.11`.
+
 ## [0.13.10] — 2026-12-01
 ### Corregido
 - **«Gex - Put/Call Walls» ya no parte un strike en dos etiquetas.** El 30 nov 2026, a las 22:43 ET, QQQ Call Wall y QQQ Top GEX eran el strike 657 y el gráfico de NQ dibujó dos letreros: «NQ Call Wall 27,041.50 (657)» y «NQ Top GEX (+) 27,041.25 (657)». En `gex-niveles.json` esos precios eran 27041.5 y 27041.25, un tick de NQ. Ahora Call Wall, Put Wall, Top GEX y los niveles «2» que comparten el strike de QQQ o de SPY salen en una sola línea. El ejemplo queda «NQ Call Wall + Top GEX (+) 🔥 27,041.50  (657)».
