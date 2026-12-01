@@ -10,6 +10,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.14] — 2026-12-01
+### Corregido
+- **Ninguna etiqueta del GEX ni de la sesión muestra un precio de NQ.** En el gráfico de Josue seguían «NQ Top GEX 27,041.25 (657)», «SPY Zero γ 27,010.75 (730.46)» y «Overnight High 27165.50». El fuente de la 0.13.12 y la 0.13.13 ya no armaba ese texto: el gráfico seguía con la revisión vieja de Pine. TradingView trata `last` como la copia que ya tenía en caché. Si el guardado no devuelve el número de revisión, la granja ya no inserta `last` y no marca el estudio como montado. Al subir el manifiesto se quitan y se vuelven a insertar «Gex - Put/Call Walls» y «Session Levels (High/Lows)».
+- **Zero Gamma se lee «NQ Zero Gamma (650)».** El paréntesis es el nivel del ETF redondeado al entero (730.46 queda 730). El signo, el 🔥 y el ⚡ no cambian. Top GEX 2 sigue mostrando su porcentaje, que no es un precio.
+### Notas
+- El Pine de Gex pasa a la versión 12 del manifiesto y el de Session Levels a la 3.
+- La prueba usa datos de muestra. No compila el Pine en TradingView y no abre el gráfico.
+- En `motor/Granja-de-Cuentas-v2.html` solo cambia el texto de respaldo de la versión, `v0.13.14`.
+
 ## [0.13.13] — 2026-12-01
 ### Cambiado
 - **«Session Levels (High/Lows)» ya no pone el precio en la etiqueta.** Yesterday High, Yesterday Low, Overnight High y Overnight Low se leen solo con el nombre: «Overnight High», no «Overnight High 27166.50». La línea sigue en el mismo precio. El manifiesto de ese indicador pasa a la versión 2.

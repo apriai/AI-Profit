@@ -453,6 +453,19 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
   assert.match(muestra, /poner\(guardado\|\|id, pineVer\)/);
   assert.match(muestra, /in_\\d\+/);
   assert.doesNotMatch(muestra, /placeOrder|modifyOrder|closePosition|cancelOrder|activeBroker/);
+
+  // Sin número de revisión no se inserta «last»: el gráfico se quedaría con las etiquetas viejas.
+  for (const nombre of ['Gex - Put/Call Walls', 'Session Levels (High/Lows)']) {
+    const sin = await correrEnGrafico({
+      nombre, version: '9', versionGuardada: '8', forzar: true, pineVersion: '',
+      estudios: [{ id: '8x0fCt', name: nombre, inputs: viejosInputs }],
+    });
+    assert.equal(sin.r.ok, false, nombre + ' ' + JSON.stringify(sin.r));
+    assert.match(sin.r.motivo, /no inserto last/);
+    assert.equal(sin.r.fuenteVieja, true, nombre);
+    assert.equal(sin.llamadas.some(c => c[0] === 'insert'), false, nombre + ' no inserta la caché');
+    assert.equal(sin.estado.some(s => s.id === '8x0fCt'), true, nombre + ' deja la instancia hasta tener revisión');
+  }
 }
 
 // El registro ya dice v3, pero la instancia del gráfico nunca se volvió a insertar: se repone una vez.
@@ -461,7 +474,7 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
   fs.writeFileSync(path.join(dirStuck, 'algo-tv.json'), JSON.stringify({ algos: {
     'Gex - Put/Call Walls': { estado: 'instalado', version: '3', visible: false, studyId: '8x0fCt' },
     'Profito Algoritmo': { estado: 'instalado', version: '2', visible: true, studyId: 'p1', montado: '2' },
-    'Session Levels (High/Lows)': { estado: 'instalado', version: '2', visible: true, studyId: 'sl1', montado: '2' },
+    'Session Levels (High/Lows)': { estado: 'instalado', version: '3', visible: true, studyId: 'sl1', montado: '3' },
   } }));
   const avisos = [];
   const codigos = [];
@@ -486,7 +499,7 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
   assert.equal(primero.algos.find(a => a.nombre === 'Gex - Put/Call Walls').estado, 'instalado');
   assert.deepEqual(avisos, [{ nombre: 'Gex - Put/Call Walls', studyId: 'Nw9', visible: false }]);
   const disco = JSON.parse(fs.readFileSync(path.join(dirStuck, 'algo-tv.json'), 'utf8'));
-  assert.equal(disco.algos['Gex - Put/Call Walls'].montado, '11');
+  assert.equal(disco.algos['Gex - Put/Call Walls'].montado, '12');
   assert.equal(disco.algos['Gex - Put/Call Walls'].studyId, 'Nw9');
   assert.equal(disco.algos['Profito Algoritmo'].studyId, 'p1');
   const antes = codigos.length;
@@ -497,7 +510,8 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
 
 const fuenteGex = leerFuente(path.join(PINE_DIR, 'gex-put-call-walls.pine'));
 assert.equal(ultimoInputDe(fuenteGex), 'in_65');
-assert.equal(marcaFuente(fuenteGex), 'Show \u{1F525} when main levels share a strike');
+assert.equal(marcaFuente(fuenteGex), 'gex-etiqueta-v12');
+assert.equal(marcaFuente(leerFuente(path.join(PINE_DIR, 'session-levels.pine'))), 'sesion-etiqueta-v3');
 
 // El registro ya dice la versión montada, pero el estudio del gráfico no tiene el último input.
 {
@@ -505,7 +519,7 @@ assert.equal(marcaFuente(fuenteGex), 'Show \u{1F525} when main levels share a st
   fs.writeFileSync(path.join(dirCorto, 'algo-tv.json'), JSON.stringify({ algos: {
     'Gex - Put/Call Walls': { estado: 'instalado', version: '8', visible: true, studyId: 'HMV2lN', montado: '8', scriptId: 'USER;000b3fea3e5642be837996603ab161c7' },
     'Profito Algoritmo': { estado: 'instalado', version: '2', visible: true, studyId: 'p1', montado: '2' },
-    'Session Levels (High/Lows)': { estado: 'instalado', version: '2', visible: true, studyId: 'sl1', montado: '2' },
+    'Session Levels (High/Lows)': { estado: 'instalado', version: '3', visible: true, studyId: 'sl1', montado: '3' },
   } }));
   const avisos = [];
   const g = crearAlgoTv({
@@ -530,6 +544,34 @@ assert.equal(marcaFuente(fuenteGex), 'Show \u{1F525} when main levels share a st
   assert.equal(corto.algos.find(a => a.nombre === 'Gex - Put/Call Walls').estado, 'pendiente');
   const discoCorto = JSON.parse(fs.readFileSync(path.join(dirCorto, 'algo-tv.json'), 'utf8'));
   assert.equal(discoCorto.algos['Gex - Put/Call Walls'].montado, '8', 'no se marca montada una revisión que no trae el input');
+}
+
+// Subir el manifiesto obliga a quitar y volver a insertar Gex y Session Levels, aunque los inputs no cambien.
+{
+  const dirBump = fs.mkdtempSync(path.join(os.tmpdir(), 'algo-bump-'));
+  fs.writeFileSync(path.join(dirBump, 'algo-tv.json'), JSON.stringify({ algos: {
+    'Gex - Put/Call Walls': { estado: 'instalado', version: '11', visible: true, studyId: 'g1', montado: '11' },
+    'Profito Algoritmo': { estado: 'instalado', version: '2', visible: true, studyId: 'p1', montado: '2' },
+    'Session Levels (High/Lows)': { estado: 'instalado', version: '2', visible: true, studyId: 's1', montado: '2' },
+  } }));
+  const forzados = [];
+  const bump = crearAlgoTv({
+    dir: dirBump,
+    pineDir: PINE_DIR,
+    evaluar: async (codigo) => {
+      if (codigo.includes('"mirar":true')) {
+        const id = codigo.includes('Session Levels') ? 's1' : codigo.includes('Gex') ? 'g1' : 'p1';
+        return { ok: true, mirar: true, enGrafico: 1, visible: true, studyId: id, viejos: 0, maxIn: 999 };
+      }
+      const nombre = codigo.includes('Session Levels') ? 'Session Levels (High/Lows)' : codigo.includes('Gex - Put/Call Walls') ? 'Gex - Put/Call Walls' : 'Profito Algoritmo';
+      if (codigo.includes('"forzar":true')) forzados.push(nombre);
+      if (nombre === 'Gex - Put/Call Walls') assert.equal(codigo.includes('profito-marca: gex-etiqueta-v12'), true);
+      if (nombre === 'Session Levels (High/Lows)') assert.equal(codigo.includes('profito-marca: sesion-etiqueta-v3'), true);
+      return { ok: true, estado: 'instalado', visible: true, studyId: 'nuevo', scriptId: 'USER;x', plan: 'actualizar', reemplazado: true, pineVersion: '14.0' };
+    },
+  });
+  await bump.intentar();
+  assert.deepEqual(forzados.sort(), ['Gex - Put/Call Walls', 'Session Levels (High/Lows)']);
 }
 
 console.log('pine-algo ok');
