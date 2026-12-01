@@ -15,7 +15,9 @@ assert.match(html, /aplicarEstrategia\(strs,r\.default\)/);
 assert.match(ui, /aplicarEstrategia\(strs,r\.default\)/);
 assert.match(html, /Estrategia: \$\{nm\}/);
 assert.match(ui, /Estrategia: \$\{/);
-assert.match(html, /sx\.onchange=e=>\{stratId=e\.target\.value;avisoEstrategia="";guardarEstrategia\(\)/);
+assert.match(html, /stratId=id;avisoEstrategia="";guardarEstrategia\(\)/);
+assert.match(html, /function strDropOpen\(/);
+assert.match(html, /bindStrDrop\(card\)/);
 assert.match(ui, /guardarEstrategia\(\)/);
 
 const lista = [

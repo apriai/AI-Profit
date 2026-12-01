@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { aNq, aporteGex, calcularGex, crearGex, expresionLimpiar, gammaBS, gex0dte, instanteExpira, lineaGex, mismaLinea, parseOpcion, resumenBadge, textoTooltip, CADA_MS } from './gex.mjs';
+import { aNq, aporteGex, calcularGex, crearGex, expresionLimpiar, gammaBS, gex0dte, instanteExpira, lineaGex, mismaLinea, parseOpcion, resumenBadge, textoTooltip, CADA_MS, URL_QQQ, URL_SPY } from './gex.mjs';
+
+assert.equal(URL_QQQ, 'https://cdn-api.cboe.com/api/global/delayed_quotes/options/QQQ.json');
+assert.equal(URL_SPY, 'https://cdn-api.cboe.com/api/global/delayed_quotes/options/SPY.json');
 
 const AHORA = Date.parse('2026-11-25T15:00:00.000Z');
 assert.equal(new Date(instanteExpira(2026, 11, 24)).toISOString(), '2026-11-24T21:00:00.000Z');

@@ -10,6 +10,24 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.15] — 2026-12-01
+### Cambiado
+- **Las estrategias propias se quitan con una × dentro del selector.** Al abrir la lista, cada estrategia propia (✦) lleva una × a la derecha. Las de serie no. Pide confirmación y usa el mismo borrado de siempre (`DELETE /api/estrategias-propias`). Si borras la que estaba elegida, queda Evaluación. El recuadro cerrado se ve igual que antes.
+- **El panel de Agregar/Promediar es más corto y deja Aceptar y Cerrar operación a la vista.** Al abrir el cajón se ven de un vistazo lo que se agrega, el promedio nuevo, el riesgo y el objetivo. Cancelar y Aceptar (antes Confirmar) quedan debajo de esos números, y Cerrar operación (antes Detener y cerrar posición) sigue justo después, sin bajar a buscarlos. El SL y el TP nuevos, el DDL, el DD, los avisos, los recuadros del trade y los logs pasan a «Ver detalle». La barra de Profito entre el SL y el TP no cambia. No toca el cálculo ni las órdenes.
+- **La meta y el DD restante del panel de evaluación dicen cuánto falta.** En la tarjeta de cada cuenta de evaluación, la meta muestra «$414 de $1,250 (33%)», una barra de progreso y, bien grande, «Te faltan $836 para pasar». Si el P&L va en negativo, el faltante se sigue midiendo contra la meta. Al llegar, se lee «Meta cumplida ✅». El DD restante explica «Puedes perder hasta $1,414 antes de quemar la cuenta», con una barra chica. Las cuentas fondeadas (árbol / PA) y las quemadas no cambian.
+### Corregido
+- **La granja baja las cadenas de opciones de CBOE en `cdn-api.cboe.com`.** El host anterior, `cdn.cboe.com/api/global/delayed_quotes/options/QQQ.json` (y el de SPY), ahora responde 307 y manda a `cdn-api.cboe.com` con la misma ruta. Node sigue esa redirección, pero la granja ya no depende de ella: pastilla del GEX y «Gex - Put/Call Walls» usan el host nuevo. El JSON no cambió (`data.options`, `current_price`, `timestamp`, `last_trade_time`). Las etiquetas siguen sin mostrar un precio de NQ.
+- **El P&L de sesión de una evaluación nueva ya no usa una primera lectura tardía.** Si la granja ve la cuenta por primera vez después de trades de hoy (por ejemplo, el recorrido de saldos se saltó mientras había una posición abierta), no congela ese saldo como inicio. Con trades netos del bróker, el inicio es saldo − suma. Una foto ya guardada como «primera lectura» se corrige sola. En una cuenta de LucidFlex 25K creada hoy, un saldo de 25,414 no puede mostrar «P&L sesión +493» (eso implicaba un inicio de 24,921): queda +414, el mismo que el P&L total desde 25,000. El saldo del plan no se usa como atajo: una eval ya existente que entra a la granja a mitad de semana sigue sin arrancar el día en 25.000.
+### Notas
+- No cambia las órdenes ni las estrategias de serie.
+- La prueba del GEX usa datos de muestra y comprueba las URL. Una verificación en vivo, desde otra red, confirmó que el JSON nuevo se calcula bien (SPY y QQQ 0DTE).
+- El saldo, el P&L total, la meta y el DD restante no salían de ese inicio de sesión. El P&L de hoy de la barra sigue saliendo de los trades.
+- La prueba del P&L de sesión usa datos de muestra (saldo 25,414, primera lectura 24,921, trades netos +414).
+- El cambio de Agregar/Promediar es solo de la vista del panel abierto (`liveRun` y `__tlAgregarMontar` en `motor/Granja-de-Cuentas-v2.html`). `agregar-promediar.mjs` y la barra de la mascota no cambian.
+- El cambio de la meta y el DD restante es solo del panel de evaluación (`jr` en `motor/Granja-de-Cuentas-v2.html`). No toca órdenes ni el cálculo de `Ln`.
+- En `motor/Granja-de-Cuentas-v2.html` el texto de respaldo de la versión pasa a `v0.13.15`.
+
+
 ## [0.13.14] — 2026-12-01
 ### Corregido
 - **Ninguna etiqueta del GEX ni de la sesión muestra un precio de NQ.** En el gráfico de Josue seguían «NQ Top GEX 27,041.25 (657)», «SPY Zero γ 27,010.75 (730.46)» y «Overnight High 27165.50». El fuente de la 0.13.12 y la 0.13.13 ya no armaba ese texto: el gráfico seguía con la revisión vieja de Pine. TradingView trata `last` como la copia que ya tenía en caché. Si el guardado no devuelve el número de revisión, la granja ya no inserta `last` y no marca el estudio como montado. Al subir el manifiesto se quitan y se vuelven a insertar «Gex - Put/Call Walls» y «Session Levels (High/Lows)».

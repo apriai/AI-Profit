@@ -6,8 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { contratos0dte, contratosDeVencimiento, proximoVencimiento, hoyET } from './gex-walls.mjs';
 
-export const URL_QQQ = 'https://cdn.cboe.com/api/global/delayed_quotes/options/QQQ.json';
-export const URL_SPY = 'https://cdn.cboe.com/api/global/delayed_quotes/options/SPY.json';
+// CBOE sirve las cadenas en cdn-api.cboe.com. El host viejo cdn.cboe.com responde 307 a esta misma ruta.
+export const URL_QQQ = 'https://cdn-api.cboe.com/api/global/delayed_quotes/options/QQQ.json';
+export const URL_SPY = 'https://cdn-api.cboe.com/api/global/delayed_quotes/options/SPY.json';
 export const CADA_MS = 20 * 60 * 1000;
 export const TOPE_BANDA = 0.25;
 export const BARRIDO = 0.20;
