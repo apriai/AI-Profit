@@ -492,7 +492,7 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   assert.doesNotMatch(pineTxt, /\t/);
   // El manifiesto sube de versión: con la misma versión el instalador no reinstala el Pine (plan «nada»).
   const man2 = JSON.parse(fs.readFileSync(new URL('./pine/manifest.json', import.meta.url), 'utf8'));
-  assert.equal(man2.find(m => m.nombre === GEX_WALLS_NOMBRE).version, '7');
+  assert.equal(man2.find(m => m.nombre === GEX_WALLS_NOMBRE).version, '8');
   // El precio dibujado en Fixed no sigue el ratio vivo. La etiqueta sigue usando el strike del ETF.
   assert.match(pineTxt, /halfWidth\(qqqStep, useLive \? qR : qqqRatioIn\)/);
   assert.match(pineTxt, /halfWidth\(spyStep, useLive \? sR : spyRatioIn\)/);
@@ -1018,6 +1018,27 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   assert.equal(fs.readFileSync(path.join(dirFin, 'gex-top5.jsonl'), 'utf8').trim().split('\n').length, 1, 'el mismo corte no vuelve a anotar el top 5');
   const gFin2 = crearGexWalls({ dir: dirFin, ahora: () => Date.parse('2026-11-30T15:05:00Z'), bajar: async () => { throw new Error('x'); }, aplicar: async () => ({ ok: true }) });
   assert.equal(gFin2.estado().valores.qqqFlags, 16); assert.equal(gFin2.estado().valores.spyFlags, 1);
+
+  // Guardado de las 15:30 sin claves de signo, ya pasadas las 16:00: no se espera a las 8:00.
+  // La cadena es la muestra de CBOE (no una cuenta). El gamma del JSON alcanza para el signo.
+  const dirSigNo = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-sinsigno-'));
+  fs.writeFileSync(path.join(dirSigNo, 'gex-niveles.json'), JSON.stringify({
+    turno: '2026-11-30 15:30', at: '2026-11-30T20:30:00Z',
+    valores: { qqqCall: 650, qqqPut: 640, qqqTop: 640, spyCall: 730, spyPut: 700, spyTop: 700, qqqZG: 643.62, spyZG: 718.68 },
+  }));
+  const aplicadosSig = [];
+  const gSigNo = crearGexWalls({
+    dir: dirSigNo, ahora: () => Date.parse('2026-11-30T23:00:00Z'),
+    bajar: async (sym) => ({ json: fx[sym], bytes: 1, ms: 1 }),
+    aplicar: async (v) => { aplicadosSig.push(v); return { ok: true, cambio: true }; },
+  });
+  assert.equal((await gSigNo.correr()).ok, true);
+  const guardadoSig = JSON.parse(fs.readFileSync(path.join(dirSigNo, 'gex-niveles.json'), 'utf8'));
+  assert.equal(guardadoSig.valores.qqqTopSign, -1);
+  assert.equal(guardadoSig.valores.spyTopSign, -1);
+  assert.equal(aplicadosSig.at(-1).qqqTopSign, -1);
+  assert.equal(aplicadosSig.at(-1).spyTopSign, -1);
+  assert.notEqual(aplicadosSig[0].qqqTopSign, aplicadosSig.at(-1).qqqTopSign, 'el reaplicar del guardado viejo iba en 0; el cálculo lo sustituye');
 
   // El registro dice qué signo quedó escrito en TradingView (datos de muestra de CBOE, no una cuenta).
   const dirSig = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-signo-'));

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import {
-  ALGO_NOMBRE, ALGO_VERSION, FUENTE_PINE, PINE_DIR, RETIRADOS, crearAlgoTv, esElAlgo, estudiosAlgo, exprAlgo, exprMirar, exprOjos, exprQuitar, formasEstudio, insertarEstudio, leerFuente, mismoEstudioId, planAlgo, textoAlgo, textoMotivo,
+  ALGO_NOMBRE, ALGO_VERSION, FUENTE_PINE, PINE_DIR, RETIRADOS, crearAlgoTv, esElAlgo, estudiosAlgo, exprAlgo, exprMirar, exprOjos, exprQuitar, formasEstudio, insertarEstudio, leerFuente, marcaFuente, mismoEstudioId, planAlgo, textoAlgo, textoMotivo, ultimoInputDe,
 } from './pine-algo.mjs';
 
 const fuente = leerFuente(FUENTE_PINE);
@@ -313,7 +313,7 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
 {
   function FormData() {}
   FormData.prototype.append = function () {};
-  async function correrEnGrafico({ nombre, version, versionGuardada, forzar = false, estudios, quita = true }) {
+  async function correrEnGrafico({ nombre, version, versionGuardada, forzar = false, estudios, quita = true, ultimoInput = '', marca = '', pineVersion = '9.0' }) {
     const estado = estudios.map(s => ({ visible: true, inputs: [], ...s, inputs: (s.inputs || []).map(i => ({ ...i })) }));
     const llamadas = [];
     let n = 0;
@@ -363,11 +363,12 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
     };
     const fetch = async (url) => {
       llamadas.push(['fetch', String(url)]);
-      if (String(url).includes('/list')) return { ok: true, json: async () => [{ scriptName: nombre, scriptIdPart: 'USER;abc123' }] };
-      if (String(url).includes('/save/')) return { ok: true, json: async () => ({ success: true, result: { metaInfo: { scriptIdPart: 'USER;abc123' } } }) };
+      if (String(url).includes('/list')) return { ok: true, json: async () => [{ scriptName: nombre, scriptIdPart: 'USER;abc123', version: '8.0' }] };
+      if (String(url).includes('/save/')) return { ok: true, json: async () => ({ success: true, result: { metaInfo: { scriptIdPart: 'USER;abc123', pine: { version: pineVersion } } } }) };
+      if (String(url).includes('/get/')) return { ok: true, json: async () => ({ version: pineVersion, source: marca ? `input.bool(true, "${marca}")\n` : 'indicator("x")\n' }) };
       return { ok: false, status: 404, json: async () => ({}) };
     };
-    const expr = exprAlgo({ source: 'indicator("' + nombre + '")\n', nombre, version, versionGuardada, studyIdGuardado: estudios[0] && estudios[0].id, forzarReemplazo: forzar });
+    const expr = exprAlgo({ source: 'indicator("' + nombre + '")\n', nombre, version, versionGuardada, studyIdGuardado: estudios[0] && estudios[0].id, forzarReemplazo: forzar, ultimoInput, marca });
     const r = await vm.runInNewContext(expr, {
       window: { TradingViewApi: { activeChart: () => chart } },
       document: { querySelectorAll: () => [] },
@@ -400,7 +401,7 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
     assert.equal(estado[0].inputs.find(i => i.id === 'pineId').value, 'USER;abc123');
     assert.equal(llamadas.some(c => c[0] === 'inputs' && c[2].some(id => id === 'pineVersion' || id === 'pineId' || id === 'text')), false, nombre);
     const ins = llamadas.find(c => c[0] === 'insert');
-    assert.equal(JSON.stringify(ins[1]), JSON.stringify({ type: 'pine', pineId: 'USER;abc123', pineVersion: 'last' }));
+    assert.equal(JSON.stringify(ins[1]), JSON.stringify({ type: 'pine', pineId: 'USER;abc123', pineVersion: '9.0' }));
     assert.equal(llamadas.filter(c => c[0] === 'quitar').map(c => c[1]).includes('8x0fCt'), true);
   }
   const igual = await correrEnGrafico({
@@ -438,8 +439,18 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
   assert.match(pegado.r.motivo, /no pude quitar/);
   assert.equal(pegado.llamadas.some(c => c[0] === 'insert'), false, 'si no sale la vieja, no se agrega otra');
   assert.equal(pegado.estado.length, 1);
+  const viejoFuente = await correrEnGrafico({
+    nombre: 'Gex - Put/Call Walls', version: '8', versionGuardada: '7',
+    ultimoInput: 'in_65',
+    estudios: [{ id: '8x0fCt', name: 'Gex - Put/Call Walls', inputs: viejosInputs }],
+  });
+  assert.equal(viejoFuente.r.ok, false, JSON.stringify(viejoFuente.r));
+  assert.equal(viejoFuente.r.fuenteVieja, true);
+  assert.match(viejoFuente.r.motivo, /in_65/);
+  assert.ok(viejoFuente.llamadas.filter(c => c[0] === 'insert').length >= 2, 'si falta el input nuevo, reintenta el insert');
+  assert.equal(viejoFuente.llamadas.find(c => c[0] === 'insert')[1].pineVersion, '9.0');
   const muestra = exprAlgo({ source: 'x', nombre: 'Gex - Put/Call Walls', version: '3', versionGuardada: '2', forzarReemplazo: true });
-  assert.match(muestra, /poner\(guardado\|\|id\)/);
+  assert.match(muestra, /poner\(guardado\|\|id, pineVer\)/);
   assert.match(muestra, /in_\\d\+/);
   assert.doesNotMatch(muestra, /placeOrder|modifyOrder|closePosition|cancelOrder|activeBroker/);
 }
@@ -475,13 +486,50 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
   assert.equal(primero.algos.find(a => a.nombre === 'Gex - Put/Call Walls').estado, 'instalado');
   assert.deepEqual(avisos, [{ nombre: 'Gex - Put/Call Walls', studyId: 'Nw9', visible: false }]);
   const disco = JSON.parse(fs.readFileSync(path.join(dirStuck, 'algo-tv.json'), 'utf8'));
-  assert.equal(disco.algos['Gex - Put/Call Walls'].montado, '7');
+  assert.equal(disco.algos['Gex - Put/Call Walls'].montado, '8');
   assert.equal(disco.algos['Gex - Put/Call Walls'].studyId, 'Nw9');
   assert.equal(disco.algos['Profito Algoritmo'].studyId, 'p1');
   const antes = codigos.length;
   await stuck.intentar();
   assert.equal(avisos.length, 1, 'la segunda vuelta no vuelve a quitar el estudio');
   assert.equal(codigos.slice(antes).some(c => c.includes('pine-facade') || c.includes('"forzar":true')), false);
+}
+
+const fuenteGex = leerFuente(path.join(PINE_DIR, 'gex-put-call-walls.pine'));
+assert.equal(ultimoInputDe(fuenteGex), 'in_65');
+assert.equal(marcaFuente(fuenteGex), 'Show \u{1F525} when main levels share a strike');
+
+// El registro ya dice la versión montada, pero el estudio del gráfico no tiene el último input.
+{
+  const dirCorto = fs.mkdtempSync(path.join(os.tmpdir(), 'algo-corto-'));
+  fs.writeFileSync(path.join(dirCorto, 'algo-tv.json'), JSON.stringify({ algos: {
+    'Gex - Put/Call Walls': { estado: 'instalado', version: '8', visible: true, studyId: 'HMV2lN', montado: '8', scriptId: 'USER;000b3fea3e5642be837996603ab161c7' },
+    'Profito Algoritmo': { estado: 'instalado', version: '2', visible: true, studyId: 'p1', montado: '2' },
+    'Session Levels (High/Lows)': { estado: 'instalado', version: '1', visible: true, studyId: 'sl1', montado: '1' },
+  } }));
+  const avisos = [];
+  const g = crearAlgoTv({
+    dir: dirCorto,
+    pineDir: PINE_DIR,
+    log: (...a) => avisos.push(a.join(' ')),
+    evaluar: async (codigo) => {
+      if (codigo.includes('"mirar":true')) {
+        if (codigo.includes('"nombre":"Gex - Put/Call Walls"')) return { ok: true, mirar: true, enGrafico: 1, visible: true, studyId: 'HMV2lN', viejos: 0, maxIn: 53 };
+        return { ok: true, mirar: true, enGrafico: 1, visible: true, studyId: 'x', viejos: 0, maxIn: 999 };
+      }
+      assert.equal(codigo.includes('"nombre":"Gex - Put/Call Walls"'), true);
+      assert.equal(codigo.includes('"forzar":true'), true);
+      assert.equal(codigo.includes('"ultimoInput":"in_65"'), true);
+      assert.equal(codigo.includes('USER;000b3fea3e5642be837996603ab161c7'), true);
+      return { ok: false, estado: 'error', motivo: 'el estudio nuevo no trae in_65 (sigue la revisión vieja)', fuenteVieja: true };
+    },
+  });
+  const corto = await g.intentar();
+  assert.match(avisos.join('\n'), /el estudio no trae in_65/);
+  assert.match(avisos.join('\n'), /Sigue la revisión vieja/);
+  assert.equal(corto.algos.find(a => a.nombre === 'Gex - Put/Call Walls').estado, 'pendiente');
+  const discoCorto = JSON.parse(fs.readFileSync(path.join(dirCorto, 'algo-tv.json'), 'utf8'));
+  assert.equal(discoCorto.algos['Gex - Put/Call Walls'].montado, '8', 'no se marca montada una revisión que no trae el input');
 }
 
 console.log('pine-algo ok');

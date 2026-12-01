@@ -65,16 +65,20 @@ export function pineIdDe(id) {
 
 // Desktop 3.5.0: createStudy(texto) usa un inserter java y rechaza Pine.
 // createStudy(metaInfo JSON) hace insertStudy(null) y falla. El editor usa
-// createStudyInserter({type:'pine', pineId:'USER;<hash>', pineVersion:'last'}).
-export async function insertarEstudio(chart, id, nombre) {
+// createStudyInserter({type:'pine', pineId:'USER;<hash>', pineVersion}).
+// «last» es la revisión que el cliente ya tenía en caché (la del gráfico al abrir
+// TradingView). save/next sube otra revisión en el servidor y «last» sigue siendo la vieja.
+// Hay que insertar el número que devolvió el guardado (metaInfo.pine.version), no «last».
+export async function insertarEstudio(chart, id, nombre, pineVersion) {
   if (!chart) throw new Error('sin gráfico');
   const pineId = pineIdDe(id);
+  const ver = pineVersion && String(pineVersion).trim() ? String(pineVersion).trim() : 'last';
   let ultimo = null;
   if (pineId) {
     try {
       const model = chart._chartWidget && chart._chartWidget.model && chart._chartWidget.model();
       if (!model || typeof model.createStudyInserter !== 'function') throw new Error('sin inserter pine');
-      const ins = model.createStudyInserter({ type: 'pine', pineId, pineVersion: 'last' }, []);
+      const ins = model.createStudyInserter({ type: 'pine', pineId, pineVersion: ver }, []);
       const st = await ins.insert(d => Promise.resolve({ inputs: d, parentSources: [] }));
       if (st && typeof st.id === 'function') return String(st.id());
       if (st && st.id != null) return String(st.id);
@@ -149,6 +153,27 @@ export function leerFuente(ruta) {
   return fs.readFileSync(ruta, 'utf8').replace(/^\uFEFF/, '').replace(/\s+$/, '') + '\n';
 }
 
+// in_0 es el primer input.*. El último id que el estudio nuevo tiene que traer.
+export function ultimoInputDe(source) {
+  const n = String(source || '').split('\n').filter(l => /^\s*(?:[A-Za-z_][\w]*\s+)?[\w.]+\s*=\s*input\.(?:float|int|bool|string|color|timeframe|source|session|time|price|symbol|text_area)\s*\(/.test(l) || /^\s*[\w.]+\s*=\s*input\s*\(/.test(l)).length;
+  return n > 0 ? `in_${n - 1}` : '';
+}
+
+// Título del último input, para comprobar que pine-facade guardó esta fuente.
+export function marcaFuente(source) {
+  let marca = '';
+  for (const l of String(source || '').split('\n')) {
+    const m = l.match(/input\.(float|int|bool|string|color|timeframe|source|session|time|price|symbol|text_area)\((.*)/) || l.match(/\binput\s*\((.*)/);
+    if (!m) continue;
+    const tipo = m[1] && /^(string|timeframe)$/.test(m[1]) ? 'string' : '';
+    const cuerpo = m[2] != null ? m[2] : m[1];
+    const qs = [...String(cuerpo).matchAll(/"([^"]*)"/g)].map(x => x[1]);
+    const titulo = tipo === 'string' ? qs[1] : qs[0];
+    if (titulo) marca = titulo;
+  }
+  return marca;
+}
+
 const ESCANEO = `
 function mismo(n){return String(n||'').trim().toLowerCase()===String(D.nombre).toLowerCase()}
 function chart(){var api=window.TradingViewApi; if(!api||typeof api.activeChart!=='function') return null; try{return api.activeChart()}catch(e){return null}}
@@ -208,15 +233,32 @@ var D=${datos};
 ${ESCANEO}
 ${IDS_JS}
 function porNombre(n){return todos().filter(function(s){return String(s.name||'').trim().toLowerCase()===String(n||'').toLowerCase()});}
+function maxInDe(id){
+  var n=-1;
+  if(!id) return n;
+  try{
+    var c=chart(); var st=c&&typeof c.getStudyById==='function'&&c.getStudyById(id);
+    var vals=(st&&typeof st.getInputValues==='function'&&st.getInputValues())||[];
+    for(var i=0;i<vals.length;i++){
+      var m=/^in_(\\d+)$/.exec(String(vals[i]&&vals[i].id||''));
+      if(m){ var k=+m[1]; if(k>n) n=k; }
+    }
+  }catch(e){}
+  return n;
+}
 var estudios=lista();
 var primero=estudios[0];
 var viejos=D.anterior?porNombre(D.anterior).filter(function(s){return !mismo(s.name);}):[];
-return {ok:true, mirar:true, enGrafico:estudios.length, visible:estudios.length?(primero.oculto?false:true):null, studyId:primero&&primero.id||'', viejos:viejos.length, visibleViejo:viejos.length?!viejos[0].oculto:null};
+return {ok:true, mirar:true, enGrafico:estudios.length, visible:estudios.length?(primero.oculto?false:true):null, studyId:primero&&primero.id||'', viejos:viejos.length, visibleViejo:viejos.length?!viejos[0].oculto:null, maxIn:estudios.length?maxInDe(primero.id):-1};
 })()`;
 }
 
-export function exprAlgo({ source, nombre = ALGO_NOMBRE, version = ALGO_VERSION, versionGuardada = '', studyIdGuardado = '', anterior = '', forzarReemplazo = false } = {}) {
-  const datos = JSON.stringify({ source: String(source || ''), nombre, version, versionGuardada: String(versionGuardada || ''), studyId: String(studyIdGuardado || ''), anterior: String(anterior || ''), forzar: !!forzarReemplazo });
+export function exprAlgo({ source, nombre = ALGO_NOMBRE, version = ALGO_VERSION, versionGuardada = '', studyIdGuardado = '', anterior = '', forzarReemplazo = false, ultimoInput = '', marca = '', scriptIdGuardado = '' } = {}) {
+  const datos = JSON.stringify({
+    source: String(source || ''), nombre, version, versionGuardada: String(versionGuardada || ''),
+    studyId: String(studyIdGuardado || ''), anterior: String(anterior || ''), forzar: !!forzarReemplazo,
+    ultimoInput: String(ultimoInput || ''), marca: String(marca || ''), scriptGuardado: String(scriptIdGuardado || ''),
+  });
   return `(async function(){
 var D=${datos};
 ${ESCANEO}
@@ -230,6 +272,23 @@ async function scriptsDe(nombre){
   return arr.filter(function(s){return String(s&&(s.scriptName||s.scriptTitle||s.name||s.title)||'').trim().toLowerCase()===String(nombre||'').toLowerCase()});
 }
 function idDe(s){return s&&(s.scriptIdPart||s.id)&&String(s.scriptIdPart||s.id)||''}
+function elegir(arr){
+  var pref=String(D.scriptGuardado||'');
+  var best=null, bestV=-1;
+  for(var i=0;i<(arr||[]).length;i++){
+    var s=arr[i], sid=idDe(s);
+    if(pref && sid===pref) return s;
+    var v=parseFloat(s&&(s.version||s.scriptVersion)); if(!isFinite(v)) v=0;
+    if(!best || v>=bestV){ best=s; bestV=v; }
+  }
+  return best;
+}
+function versionDe(j){
+  var meta=j&&(j.result&&j.result.metaInfo||j.metaInfo)||null;
+  var pine=meta&&meta.pine||{};
+  var inner=j&&j.result||{};
+  return String(pine.version||inner.version||(j&&j.version)||'').trim();
+}
 async function guardar(id){
   var fd=new FormData(); fd.append('source', D.source);
   var url=id
@@ -239,12 +298,22 @@ async function guardar(id){
   var j=null; try{j=await r.json()}catch(e){j=null}
   if(!r.ok|| (j&&j.success===false)) throw new Error((j&& (j.reason||j.error||j.message)) || ('guardar '+r.status));
   var meta=j&&(j.result&&j.result.metaInfo||j.metaInfo)||null;
-  return idDe(meta)||idDe(j&&j.result)||id||'';
+  return {id:idDe(meta)||idDe(j&&j.result)||id||'', pineVersion:versionDe(j)};
 }
-async function poner(id){
+async function leerUltima(sid){
+  if(!sid) return null;
+  try{
+    var r=await fetch(${JSON.stringify(FACADE + '/get/')} + encodeURIComponent(sid) + '/last',{credentials:'include'});
+    if(!r.ok) return null;
+    var j=await r.json();
+    var src=(j&&(j.source||(j.result&&j.result.source)))||'';
+    return {source:String(src||'').replace(/\\r\\n/g,'\\n').replace(/\\r/g,'\\n'), version:versionDe(j)};
+  }catch(e){ return null; }
+}
+async function poner(id, ver){
   var ya=lista();
   if(ya.length) return ya[0].id||'';
-  return insertarEstudio(chart(), id, D.nombre);
+  return insertarEstudio(chart(), id, D.nombre, ver||'');
 }
 function quitarIds(items){
   var c=chart(); if(!c||typeof c.removeEntity!=='function') return;
@@ -335,15 +404,30 @@ return (async function(){
   try{
     var ya=await scriptsDe(D.nombre);
     var viejosGuardados=D.anterior?await scriptsDe(D.anterior):[];
-    if(ya[0]) id=idDe(ya[0]);
-    else if(viejosGuardados[0]) id=idDe(viejosGuardados[0]);
+    var elegido=elegir(ya)||elegir(viejosGuardados);
+    if(elegido) id=idDe(elegido);
   }catch(e){ id=''; }
   var guardado=id;
+  var pineVer='';
   var guardadoOk=false;
-  try{ guardado=(await guardar(id))||id; guardadoOk=true; }catch(eGuardar){
+  try{
+    var g=await guardar(id);
+    guardado=(g&&g.id)||id;
+    pineVer=(g&&g.pineVersion)||'';
+    guardadoOk=true;
+  }catch(eGuardar){
     abrirEditor();
     if(!escribirEditor()) return {ok:false, estado:'error', motivo:String(eGuardar&&eGuardar.message||eGuardar)};
     guardado=id;
+  }
+  if(guardadoOk){
+    var remoto=await leerUltima(guardado);
+    if(remoto&&remoto.version&&!pineVer) pineVer=remoto.version;
+    // Sin número de revisión, «last» vuelve a ser la copia en caché. Si además el servidor
+    // sigue sin esta fuente, no se quita el estudio del gráfico.
+    if(!pineVer && D.marca && remoto && remoto.source && remoto.source.indexOf(D.marca)<0){
+      return {ok:false, estado:'error', motivo:'pine-facade no quedó con esta fuente (falta «'+D.marca+'»)', scriptId:guardado||id, pineVersion:''};
+    }
   }
   abrirEditor();
   escribirEditor();
@@ -360,7 +444,7 @@ return (async function(){
     if(tras.length) return {ok:false, estado:'error', motivo:'no pude quitar la versión vieja del gráfico', enGrafico:tras.length, scriptId:guardado||id, plan:'actualizar'};
   }
   if(!tras.length){
-    try{ studyId=await poner(guardado||id); }catch(ePoner){ return {ok:false, estado:'error', motivo:String(ePoner&&ePoner.message||ePoner), scriptId:guardado||id}; }
+    try{ studyId=await poner(guardado||id, pineVer); }catch(ePoner){ return {ok:false, estado:'error', motivo:String(ePoner&&ePoner.message||ePoner), scriptId:guardado||id, pineVersion:pineVer||''}; }
     if(studyId) D.studyId=String(studyId);
     tras=lista();
     if(!tras.length && studyId) tras=[{id:String(studyId), name:D.nombre, oculto:!!(reemplazar&&estabaOculto)}];
@@ -386,7 +470,32 @@ return (async function(){
   var visibleFinal=!tras[0].oculto;
   if(ocultar) visibleFinal=false;
   var idFinal=(reemplazar && studyId) ? String(studyId) : (tras[0].id||studyId);
-  return {ok:true, estado:'instalado', version:D.version, enGrafico:1, visible:visibleFinal, studyId:idFinal, scriptId:guardado||id, reemplazado:!!reemplazar, plan:viejos.length?'migrar':(estudios.length?'actualizar':'instalar')};
+  async function tieneUltimo(studyId){
+    if(!D.ultimoInput) return true;
+    for(var n=0;n<8;n++){
+      try{
+        var c=chart(); var st=c&&c.getStudyById&&c.getStudyById(studyId);
+        var vals=(st&&st.getInputValues&&st.getInputValues())||[];
+        for(var i=0;i<vals.length;i++){ if(String(vals[i]&&vals[i].id)===String(D.ultimoInput)) return true; }
+      }catch(e){}
+      if(n<7) await new Promise(function(r){ setTimeout(r, 300); });
+    }
+    return false;
+  }
+  if(D.ultimoInput && idFinal && !(await tieneUltimo(idFinal)) && reemplazar){
+    quitarIds(lista());
+    var otra='';
+    try{ otra=await poner(guardado||id, pineVer); }catch(e2){ otra=''; }
+    if(otra){
+      idFinal=String(otra); D.studyId=idFinal; studyId=idFinal;
+      if(inputsViejos.length) await ponerInputs(idFinal, inputsViejos);
+      if(ocultar) ocultarEstudio(idFinal);
+    }
+  }
+  if(D.ultimoInput && idFinal && !(await tieneUltimo(idFinal))){
+    return {ok:false, estado:'error', motivo:'el estudio nuevo no trae '+D.ultimoInput+' (sigue la revisión vieja)', fuenteVieja:true, studyId:idFinal, scriptId:guardado||id, pineVersion:pineVer||'', plan:estudios.length?'actualizar':'instalar'};
+  }
+  return {ok:true, estado:'instalado', version:D.version, enGrafico:1, visible:visibleFinal, studyId:idFinal, scriptId:guardado||id, reemplazado:!!reemplazar, plan:viejos.length?'migrar':(estudios.length?'actualizar':'instalar'), pineVersion:pineVer||'', inputsOk:!!D.ultimoInput};
 })();
 })()`;
 }
@@ -908,27 +1017,35 @@ export function crearAlgoTv({
     const migrar = (sondeo.viejos || 0) > 0;
     const yaEnGrafico = sondeo.enGrafico === 1 && !migrar && !prev.version;
     const yaMontado = prev.montado === m.version;
+    const sourcePrev = leerFuente(path.join(pineDir, m.archivo));
+    const ultimoInput = ultimoInputDe(sourcePrev);
+    const idxEsperado = ultimoInput.startsWith('in_') ? Number(ultimoInput.slice(3)) : -1;
+    const maxIn = Number(sondeo.maxIn);
+    // El registro puede decir v7 montado y el gráfico seguir con la revisión de antes (inputs hasta in_53).
+    const corto = idxEsperado >= 0 && Number.isFinite(maxIn) && maxIn >= 0 && maxIn < idxEsperado;
     // «montado» es la versión cuya instancia se insertó en el gráfico. Si falta, el registro puede decir
     // v3 y el layout seguir con la revisión vieja: hay que quitarla y volver a insertarla una vez.
-    if ((plan === 'nada' && !migrar && yaMontado) || yaEnGrafico) {
+    if (((plan === 'nada' && !migrar && yaMontado) || yaEnGrafico) && !corto) {
       const visible = sondeo.visible === true ? true : sondeo.visible === false ? false : null;
       publicar(m.nombre, { estado: 'instalado', motivo: '', visible, studyId: sondeo.studyId || prev.studyId || '', montado: m.version }, m.version);
       return { trabajo: false, fallo: false };
     }
-    const reponer = (sondeo.enGrafico || 0) > 0 && !yaMontado;
+    if (corto) log('algo:', m.nombre, 'el estudio no trae', ultimoInput, '(llega a in_' + maxIn + '). Sigue la revisión vieja. Lo reintento.');
+    const reponer = ((sondeo.enGrafico || 0) > 0 && !yaMontado) || corto;
     const anuncia = plan === 'instalar' || plan === 'actualizar' || migrar || reponer;
     if (anuncia) {
       memoria.fase = 'instalando';
       memoria.faseHasta = 0;
       publicar(m.nombre, { estado: 'instalando', motivo: '' }, m.version);
     }
-    const source = leerFuente(path.join(pineDir, m.archivo));
+    const source = sourcePrev;
     let r;
     try {
       r = await evaluar(exprAlgo({
         source, nombre: m.nombre, version: m.version,
         versionGuardada: prev.version || '', studyIdGuardado: prev.studyId || sondeo.studyId || '',
         anterior: m.anterior || '', forzarReemplazo: reponer,
+        ultimoInput, marca: marcaFuente(source), scriptIdGuardado: prev.scriptId || '',
       }));
     } catch (e) {
       const msg = String(e && e.message || e);
@@ -941,7 +1058,7 @@ export function crearAlgoTv({
       publicar(m.nombre, { estado: 'pendiente', motivo: String((r && r.motivo) || 'error') }, m.version);
       return { trabajo: anuncia, fallo: true };
     }
-    log('algo:', m.nombre, 'instalado v' + m.version + (r.plan ? ' (' + r.plan + ')' : ''));
+    log('algo:', m.nombre, 'instalado v' + m.version + (r.plan ? ' (' + r.plan + ')' : '') + (r.pineVersion ? ' pine ' + r.pineVersion : '') + (ultimoInput && r.inputsOk ? ' con ' + ultimoInput : ''));
     const visible = typeof r.visible === 'boolean' ? r.visible : (sondeo.visible === true ? true : sondeo.visible === false ? false : prev.visible);
     const studyId = r.studyId || sondeo.studyId || prev.studyId || '';
     const montado = revisionMontada(r, prev, m.version, sondeo.enGrafico);
