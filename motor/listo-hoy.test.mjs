@@ -101,6 +101,14 @@ const conBroker = inicioDiaNuevaEval({ balance: 25054, sessionStart: 24800 });
 assert.equal(conBroker.bal, 24800);
 assert.equal(conBroker.fuente, 'saldo de sesión del bróker');
 assert.equal(pnlDiaCuenta(null, 25054, conBroker.bal), 254);
+const conTrades = inicioDiaNuevaEval({
+  balance: 25414,
+  sessionStart: null,
+  trades: [{ pnl: -79, fuente: 'broker' }, { pnl: 493, fuente: 'broker' }],
+});
+assert.equal(conTrades.bal, 25000, 'con trades netos no se usa la primera lectura tardía');
+assert.equal(conTrades.fuente, 'saldo menos trades del bróker');
+assert.equal(pnlDiaCuenta(null, 25414, conTrades.bal), 414);
 assert.equal(inicioDiaNuevaEval({}).fiable, false);
 assert.equal(pnlDiaCuenta(null, null, null), null);
 
