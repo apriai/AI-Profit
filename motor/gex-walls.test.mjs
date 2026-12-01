@@ -10,6 +10,7 @@ import {
   proximoVencimiento, R, horasEntre, HORARIO, INPUTS, INPUTS_BASE, INPUTS_NQ, preciosNqFijos,
   UMBRAL_TOP2, BIT_TOP2, evaluarTop2, textoTop5, registroTop5,
   horaPrecioCboe, cotizacionDeYahoo, resolverLado, aplicarLados, bajarCotizacion, textoRatio, VENTANA_VIVO_MS,
+  TICK_NQ, aTickNq, mismoNivel, canonizarNiveles, textoUnido, aNqRatio,
 } from './gex-walls.mjs';
 
 // Horario, fácil de cambiar.
@@ -492,18 +493,18 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   assert.doesNotMatch(pineTxt, /\t/);
   // El manifiesto sube de versión: con la misma versión el instalador no reinstala el Pine (plan «nada»).
   const man2 = JSON.parse(fs.readFileSync(new URL('./pine/manifest.json', import.meta.url), 'utf8'));
-  assert.equal(man2.find(m => m.nombre === GEX_WALLS_NOMBRE).version, '8');
+  assert.equal(man2.find(m => m.nombre === GEX_WALLS_NOMBRE).version, '9');
   // El precio dibujado en Fixed no sigue el ratio vivo. La etiqueta sigue usando el strike del ETF.
   assert.match(pineTxt, /halfWidth\(qqqStep, useLive \? qR : qqqRatioIn\)/);
   assert.match(pineTxt, /halfWidth\(spyStep, useLive \? sR : spyRatioIn\)/);
-  assert.match(pineTxt, /float qCall = useLive \? qqqCW : fxQqqCW/);
-  assert.match(pineTxt, /float sCall = useLive \? spyCW : fxSpyCW/);
+  assert.match(pineTxt, /sameLvl\(qqqCW, yQCW, qqqTop, yQTop\)/);
+  assert.match(pineTxt, /sameLvl\(spyCW, ySCW, spyTop, ySTop\)/);
   assert.match(pineTxt, /drawLabel\(lbQCW,\s+yQCW,\s+nQCW,\s+qqqCW,/);
   assert.match(pineTxt, /drawLabel\(lbSCW,\s+ySCW,\s+nSCW,\s+spyCW,/);
   assert.match(pineTxt, /drawLabel\(lbQCW2, yQCW2, nQCW2, qqqCW2,/);
   assert.match(pineTxt, /drawLabel\(lbSPW2, ySPW2, nSPW2, spyPW2,/);
   // Empates del mismo ETF, un solo texto con +. Los 42 originales no se mueven. El signo queda en in_61..in_64 y el 🔥 en in_65.
-  assert.match(pineTxt, /sameLvl\(float a, float b\) =>\n\s+a > 0 and b > 0 and a == b/);
+  assert.match(pineTxt, /sameLvl\(float etfA, float yA, float etfB, float yB\) =>\n\s+\(etfA > 0 and etfB > 0 and etfA == etfB\) or \(yA > 0 and yB > 0 and math\.abs\(yA - yB\) <= \(syminfo\.mintick > 0 \? syminfo\.mintick : 0\.25\)\)/);
   assert.match(pineTxt, /w2txt\(bool onCall, bool onPut\) =>\n\s+onCall and onPut \? " \+ Call \+ Put Wall 2" : onCall \? " \+ Call Wall 2" : onPut \? " \+ Put Wall 2" : ""/);
   assert.match(pineTxt, /"NQ Call \+ Put Wall"/);
   assert.match(pineTxt, /"SPY Call \+ Put Wall"/);
@@ -534,6 +535,10 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   assert.equal(inputsNuevoPine.findIndex(x => x[1] === 'Show \u{1F525} when main levels share a strike'), 65);
   assert.doesNotMatch(pineTxt, /sameLvl\(qT2, qTop\)/);
   assert.doesNotMatch(pineTxt, /sameLvl\(sT2, sTop\)/);
+  assert.doesNotMatch(pineTxt, /sameLvl\(qqqTop2, yQTop2, qqqTop, yQTop\)/);
+  assert.doesNotMatch(pineTxt, /sameLvl\(spyTop2, ySTop2, spyTop, ySTop\)/);
+  assert.match(pineTxt, /sameLvl\(qqqTop2, yQTop2, qqqCW, yQCW\)/);
+  assert.match(pineTxt, /sameLvl\(spyTop2, ySTop2, spyPW, ySPW\)/);
   assert.doesNotMatch(pineTxt, /addBolt\(lbQTop2/);
   assert.doesNotMatch(pineTxt, /addBolt\(lbSTop2/);
   assert.match(pineTxt, /drawLineDot\(lnQTop2, yQTop2, cQTop, showQTop2\)/);
@@ -1533,6 +1538,275 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
   assert.equal(gn.estado().valores, null);
   assert.match(fs.readFileSync(path.join(dirN, 'gex.log'), 'utf8'), /no uso el spot atrasado de CBOE/);
   assert.doesNotMatch(fs.readFileSync(path.join(dirN, 'gex.log'), 'utf8'), /41\.1806/);
+}
+
+// ════════════════════════ Mismo strike, un solo precio de NQ (muestra, no TradingView) ════════════════════════
+// Lo visto el 2026-11-30 22:43 ET: QQQ 657 como Call Wall en 27041.50 y como Top GEX en 27041.25.
+// Estos números son de muestra. No se leyó el gráfico en vivo.
+assert.equal(TICK_NQ, 0.25);
+assert.equal(aTickNq(27041.5), 27041.5);
+assert.equal(aTickNq(27041.25), 27041.25);
+assert.equal(aNqRatio(657, 41.1587), 27041.25, 'el ratio redondeado del caso deja el strike nuevo un tick más abajo');
+assert.equal(mismoNivel(657, 27041.5, 657, 27041.25), true, 'mismo strike aunque el NQ difiera');
+assert.equal(mismoNivel(656, 27041.5, 657, 27041.25), true, 'a un tick también es la misma línea');
+assert.equal(mismoNivel(657, 27041.5, 656, 27000), false);
+assert.equal(mismoNivel(0, 0, 0, 0), false);
+assert.equal(mismoNivel(657, 27041.5, 658, 27041.5 + 0.5), false, 'dos ticks ya no se juntan si el strike es otro');
+
+const guardadoSplit = {
+  qqqCall: 657, qqqPut: 640, qqqTop: 657,
+  nqQqqCall: 27041.5, nqQqqPut: 26300, nqQqqTop: 27041.25,
+  spyCall: 735, spyPut: 700, spyTop: 735,
+  nqSpyCall: 26500.25, nqSpyPut: 25200, nqSpyTop: 26500,
+};
+const canonSplit = canonizarNiveles(guardadoSplit);
+assert.equal(canonSplit.valores.nqQqqCall, 27041.5);
+assert.equal(canonSplit.valores.nqQqqTop, 27041.5, 'el guardado partido se queda con el precio del Call Wall');
+assert.equal(canonSplit.valores.nqQqqPut, 26300);
+assert.equal(canonSplit.valores.nqSpyCall, 26500.25);
+assert.equal(canonSplit.valores.nqSpyTop, 26500.25);
+assert.equal(canonSplit.valores.nqSpyPut, 25200);
+assert.match(textoUnido(canonSplit.unidos.find(u => u.etf === 'QQQ' && u.strike === 657)), /unidos por strike QQQ 657: call \+ top \(27041\.50 y 27041\.25 → 27041\.50\)/);
+assert.match(textoUnido(canonSplit.unidos.find(u => u.etf === 'SPY' && u.strike === 735)), /unidos por strike SPY 735: call \+ top \(26500\.25 y 26500\.00 → 26500\.25\)/);
+
+{
+  const ladoAnt = { ok: true, fuente: 'anterior', ratio: 41.1587, nq: null, etf: null };
+  const infNuevo = {};
+  // El Top acaba de llegar al 657. Antes el Call ya estaba en 27041.50. La cuenta suelta del ratio daría 27041.25.
+  const recien = aplicarLados(
+    { call: 657, put: 640, top: 657, zeroGamma: 651.2, call2: null, put2: null, top2: null },
+    { spot: 0 },
+    ladoAnt, { ok: false },
+    { qqqCall: 657, qqqPut: 640, qqqTop: 650, nqQqqCall: 27041.5, nqQqqPut: 26300, nqQqqTop: aNqRatio(650, 41.1587) },
+    infNuevo,
+  );
+  assert.equal(recien.nqQqqCall, 27041.5);
+  assert.equal(recien.nqQqqTop, 27041.5);
+  assert.notEqual(recien.nqQqqTop, 27041.25);
+  assert.equal(recien.nqQqqPut, 26300, 'un strike distinto no se mueve');
+  assert.match(textoUnido(infNuevo.unidos.find(u => u.strike === 657)), /unidos por strike QQQ 657: call \+ top/);
+  const infYa = {};
+  const ya = aplicarLados(
+    { call: 657, put: 640, top: 657, call2: 630, put2: null, top2: null },
+    { call: 735, put: 700, top: 735 },
+    ladoAnt, { ...ladoAnt, ratio: 36.05 },
+    guardadoSplit,
+    infYa,
+  );
+  assert.equal(ya.nqQqqCall, ya.nqQqqTop);
+  assert.equal(ya.nqQqqCall, 27041.5);
+  assert.equal(ya.nqSpyCall, ya.nqSpyTop);
+  assert.equal(ya.nqSpyCall, 26500.25);
+  assert.equal(ya.nqSpyPut, 25200);
+  assert.match(textoUnido(infYa.unidos.find(u => u.etf === 'SPY')), /unidos por strike SPY 735: call \+ top/);
+  const vivo657 = { ok: true, fuente: 'vivo', nq: 27020, etf: 656.04, ratio: Math.round((27020 / 656.04) * 10000) / 10000 };
+  const infVivo = {};
+  const vivoOut = aplicarLados(
+    { call: 657, put: 640, top: 657, call2: 657, put2: null, top2: 640, zeroGamma: 650.12 },
+    { call: 735, put: 735, top: 700, call2: null, put2: null, top2: null, zeroGamma: null },
+    vivo657,
+    { ...vivo657, etf: 730.2, ratio: Math.round((27020 / 730.2) * 10000) / 10000 },
+    null,
+    infVivo,
+  );
+  assert.equal(vivoOut.nqQqqCall, vivoOut.nqQqqTop);
+  assert.equal(vivoOut.nqQqqCall, vivoOut.nqQqqCall2);
+  assert.equal(vivoOut.nqQqqCall, aNq(657, 27020, 656.04));
+  assert.equal(vivoOut.nqQqqPut, vivoOut.nqQqqTop2);
+  assert.ok(Math.abs(vivoOut.nqQqqCall - vivoOut.nqQqqPut) >= 1);
+  assert.equal(vivoOut.nqSpyCall, vivoOut.nqSpyPut);
+  assert.notEqual(vivoOut.nqSpyCall, vivoOut.nqSpyTop);
+  assert.equal(vivoOut.nqQqqZG, aNq(650.12, 27020, 656.04), 'Zero Gamma no se aplasta al strike');
+  assert.match(textoUnido(infVivo.unidos.find(u => u.etf === 'QQQ' && u.strike === 657)), /call \+ top \+ call2/);
+  assert.match(textoUnido(infVivo.unidos.find(u => u.etf === 'SPY' && u.strike === 735)), /call \+ put/);
+}
+{
+  const f657 = preciosNqFijos(
+    { spot: 656.04, call: 657, put: 640, top: 657, call2: 657, put2: 630, top2: 640, zeroGamma: 650.12 },
+    { spot: 730.2, call: 735, put: 735, top: 735, call2: 720, put2: 735, top2: 700, zeroGamma: 728.4 },
+    27020,
+  );
+  assert.equal(f657.nqQqqCall, f657.nqQqqTop);
+  assert.equal(f657.nqQqqCall, f657.nqQqqCall2);
+  assert.equal(f657.nqQqqCall, aNq(657, 27020, 656.04));
+  assert.equal(f657.nqQqqPut, f657.nqQqqTop2);
+  assert.notEqual(f657.nqQqqCall, f657.nqQqqPut);
+  assert.equal(f657.nqSpyCall, f657.nqSpyPut);
+  assert.equal(f657.nqSpyCall, f657.nqSpyTop);
+  assert.equal(f657.nqSpyPut2, f657.nqSpyCall);
+  assert.equal(f657.nqQqqZG, aNq(650.12, 27020, 656.04));
+}
+
+// La etiqueta replica las reglas del Pine con estos números. No se dibujó en TradingView.
+function signoTxtMuro(s) { return s > 0 ? ' (+)' : s < 0 ? ' (\u2212)' : ''; }
+function fmtNqMuro(v) {
+  const s = (Math.round(Number(v) * 4) / 4).toFixed(2);
+  const [e, d] = s.split('.');
+  return `${e.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${d}`;
+}
+function etiquetasMuro(p) {
+  const pref = p.prefijo === 'SPY' ? 'SPY' : 'NQ';
+  const m = (a, ya, b, yb) => mismoNivel(a, ya, b, yb);
+  const call = p.call || 0, put = p.put || 0, top = p.top || 0;
+  const c2 = p.call2 || 0, p2 = p.put2 || 0, t2 = p.top2 || 0;
+  const yC = p.yCall || 0, yP = p.yPut || 0, yT = p.yTop || 0;
+  const yC2 = p.yCall2 || 0, yP2 = p.yPut2 || 0, yT2 = p.yTop2 || 0;
+  const CW_PW = m(call, yC, put, yP), CW_Top = m(call, yC, top, yT), PW_Top = m(put, yP, top, yT);
+  const C2_CW = m(c2, yC2, call, yC), C2_PW = m(c2, yC2, put, yP), C2_Top = m(c2, yC2, top, yT);
+  const P2_CW = m(p2, yP2, call, yC), P2_PW = m(p2, yP2, put, yP), P2_Top = m(p2, yP2, top, yT);
+  const W2same = m(c2, yC2, p2, yP2);
+  const showFire = p.showFire !== false, showBolt = p.showBolt !== false, showW2 = p.showW2 !== false;
+  const flags = Number(p.flags) || 0;
+  const has = (b) => Math.floor(flags / b) % 2 === 1;
+  const W2put = W2same && has(16) && !has(8);
+  const clashCW2 = (!(c2 > 0) && !(yC2 > 0)) || C2_CW || C2_PW || C2_Top;
+  const clashPW2 = (!(p2 > 0) && !(yP2 > 0)) || P2_CW || P2_PW || P2_Top;
+  const showCW2 = showW2 && !clashCW2 && !W2put;
+  const showPW2 = showW2 && !clashPW2 && (W2put || !W2same);
+  const showPW = !CW_PW, showTop = !(CW_Top || PW_Top);
+  const fireCW = showFire && (1 + (CW_PW ? 1 : 0) + (CW_Top ? 1 : 0)) >= 2;
+  const firePW = showFire && PW_Top;
+  const top2Need = Math.round((p.top2Min == null ? 0.8 : p.top2Min) * 100);
+  const t2ok = t2 > 0 && yT2 > 0 && Number(p.top2Pct) >= top2Need;
+  const T2_CW = t2ok && m(t2, yT2, call, yC);
+  const T2_PW = t2ok && m(t2, yT2, put, yP);
+  const T2_C2 = t2ok && m(t2, yT2, c2, yC2);
+  const T2_P2 = t2ok && m(t2, yT2, p2, yP2);
+  const t2onCW = T2_CW, t2onPW = T2_PW && !T2_CW;
+  const t2onC2 = T2_C2 && !T2_CW && !T2_PW && showCW2;
+  const t2onP2 = T2_P2 && !T2_CW && !T2_PW && showPW2 && !t2onC2;
+  const showTop2 = t2ok && !T2_CW && !T2_PW && !T2_C2 && !T2_P2;
+  const w2 = (onC, onP) => (onC && onP ? ' + Call + Put Wall 2' : onC ? ' + Call Wall 2' : onP ? ' + Put Wall 2' : '');
+  const t2txt = (on) => (on ? ` + Top GEX 2${signoTxtMuro(p.top2Sign)}` : '');
+  const fuego = (on) => (on ? ' \u{1F525}' : '');
+  const nCW = `${CW_PW ? `${pref} Call + Put Wall` : `${pref} Call Wall`}${CW_Top ? ` + Top GEX${signoTxtMuro(p.topSign)}` : ''}${w2(C2_CW, P2_CW)}${t2txt(t2onCW)}${fuego(fireCW)}`;
+  const nPW = `${PW_Top ? `${pref} Put Wall + Top GEX${signoTxtMuro(p.topSign)}` : `${pref} Put Wall`}${w2(C2_PW, P2_PW)}${t2txt(t2onPW)}${fuego(firePW)}`;
+  const nTop = `${pref} Top GEX${signoTxtMuro(p.topSign)}${w2(C2_Top, P2_Top)}`;
+  const nCW2 = `${W2same ? `${pref} Call + Put Wall 2` : `${pref} Call Wall 2`}${t2txt(t2onC2)}`;
+  const nPW2 = `${W2same ? `${pref} Call + Put Wall 2` : `${pref} Put Wall 2`}${t2txt(t2onP2)}`;
+  const nTop2 = `${pref} Top GEX 2${signoTxtMuro(p.top2Sign)} · ${p.top2Pct || 0} %`;
+  const boltCW = showBolt && (C2_CW || P2_CW || has(1) || (CW_PW && has(2)) || (CW_Top && has(4)) || t2onCW || (has(32) && T2_CW));
+  const boltPW = showBolt && showPW && (C2_PW || P2_PW || has(2) || (PW_Top && has(4)) || t2onPW || (has(32) && T2_PW && !T2_CW));
+  const boltTop = showBolt && showTop && (C2_Top || P2_Top || has(4));
+  const boltCW2 = showBolt && (has(8) || (W2same && !W2put && !clashCW2) || t2onC2 || (has(32) && T2_C2 && !T2_CW && !T2_PW));
+  const boltPW2 = showBolt && ((W2put && !clashPW2) || (has(16) && !W2same) || t2onP2 || (has(32) && T2_P2 && !T2_CW && !T2_PW && !t2onC2));
+  const linea = (show, y, name, strike, bolt) => {
+    if (!show || !(y > 0)) return null;
+    const nm = bolt ? `${name} \u26A1` : name;
+    return `${nm} ${fmtNqMuro(y)}  (${Number.isInteger(Number(strike)) ? String(strike) : String(strike)})`;
+  };
+  return {
+    call: linea(yC > 0, yC, nCW, call, boltCW),
+    put: linea(showPW, yP, nPW, put, boltPW),
+    top: linea(showTop, yT, nTop, top, boltTop),
+    call2: linea(showCW2, yC2, nCW2, c2, boltCW2),
+    put2: linea(showPW2, yP2, nPW2, p2, boltPW2),
+    top2: linea(showTop2, yT2, nTop2, t2, false),
+  };
+}
+{
+  const et = etiquetasMuro({ prefijo: 'NQ', call: 657, put: 640, top: 657, yCall: 27041.5, yPut: 26300, yTop: 27041.25, topSign: 1 });
+  assert.equal(et.call, 'NQ Call Wall + Top GEX (+) \u{1F525} 27,041.50  (657)');
+  assert.equal(et.top, null, 'el Top no dibuja otra etiqueta');
+  assert.equal(et.call.includes('\u26A1'), false, 'Call + Top no lleva rayo');
+  assert.equal(et.put.includes('\u{1F525}'), false);
+  const es = etiquetasMuro({ prefijo: 'SPY', call: 735, put: 700, top: 735, yCall: 26500.25, yPut: 25200, yTop: 26500, topSign: -1 });
+  assert.equal(es.call, 'SPY Call Wall + Top GEX (\u2212) \u{1F525} 26,500.25  (735)');
+  assert.equal(es.top, null);
+  const ambos = etiquetasMuro({
+    prefijo: 'NQ', call: 657, put: 640, top: 657, call2: 657,
+    yCall: 27041.5, yPut: 26300, yTop: 27041.25, yCall2: 27041.5, topSign: 1, flags: 1,
+  });
+  assert.equal(ambos.call, 'NQ Call Wall + Top GEX (+) + Call Wall 2 \u{1F525} \u26A1 27,041.50  (657)');
+  assert.equal(ambos.call2, null);
+  const sobre = etiquetasMuro({
+    prefijo: 'NQ', call: 657, put: 640, top: 650, top2: 657,
+    yCall: 27041.5, yPut: 26300, yTop: 26700, yTop2: 27041.25,
+    topSign: 1, top2Sign: -1, top2Pct: 85, flags: 32,
+  });
+  assert.equal(sobre.call, 'NQ Call Wall + Top GEX 2 (\u2212) \u26A1 27,041.50  (657)');
+  assert.equal(sobre.top2, null);
+  assert.equal(sobre.call.includes('\u{1F525}'), false, 'un solo nivel principal no enciende el fuego');
+  const solo2 = etiquetasMuro({
+    prefijo: 'NQ', call: 657, put: 640, top: 650, top2: 630,
+    yCall: 27041.5, yPut: 26300, yTop: 26700, yTop2: 25800, topSign: 1, top2Sign: 1, top2Pct: 83,
+  });
+  assert.match(solo2.top2, /^NQ Top GEX 2 \(\+\) · 83 % /);
+  assert.equal(solo2.top2.includes('\u{1F525}'), false);
+  assert.equal(solo2.top2.includes('\u26A1'), false);
+  const tres = etiquetasMuro({
+    prefijo: 'SPY', call: 735, put: 735, top: 735, yCall: 26500.25, yPut: 26500, yTop: 26500.25, topSign: 1,
+  });
+  assert.equal(tres.call, 'SPY Call + Put Wall + Top GEX (+) \u{1F525} 26,500.25  (735)');
+  assert.equal(tres.put, null);
+  assert.equal(tres.top, null);
+  const noConTop1 = etiquetasMuro({
+    prefijo: 'NQ', call: 640, put: 630, top: 657, top2: 658,
+    yCall: 26000, yPut: 25500, yTop: 27041.5, yTop2: 27041.25,
+    topSign: 1, top2Sign: -1, top2Pct: 85,
+  });
+  assert.ok(noConTop1.top && noConTop1.top2, 'Top GEX 2 no se junta con Top GEX 1');
+  assert.equal(noConTop1.top.includes('Top GEX 2'), false);
+}
+
+{
+  const dirU = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-unidos-'));
+  fs.writeFileSync(path.join(dirU, 'gex-niveles.json'), JSON.stringify({
+    turno: '2026-11-30 14:30', at: '2026-11-30T19:30:00.000Z', nq: 27000,
+    valores: {
+      ...guardadoSplit,
+      qqqZG: 650, spyZG: 720,
+      nqRatioQqq: 41.1587, nqRatioSpy: 36.05,
+      qqqTopSign: 1, qqqTop2Sign: 0, spyTopSign: -1, spyTop2Sign: 0,
+    },
+  }));
+  const T15 = Date.parse('2026-11-30T20:00:00.000Z');
+  const cadenaU = (sym, spot, filas) => ({ data: {
+    current_price: spot, last_trade_time: '2026-11-30T14:45:00',
+    options: filas.flatMap(([k, c, p]) => {
+      const id = String(k * 1000).padStart(8, '0');
+      const o = [];
+      if (c) o.push({ option: `${sym}261130C${id}`, gamma: 0.02, open_interest: c, iv: 0.2 });
+      if (p) o.push({ option: `${sym}261130P${id}`, gamma: 0.02, open_interest: p, iv: 0.2 });
+      return o;
+    }),
+  } });
+  const aplicadosU = [];
+  const gu = crearGexWalls({
+    dir: dirU, ahora: () => T15,
+    precioNq: async () => ({ ok: true, price: 27040, symbol: 'CME_MINI:NQ1!' }),
+    cotizar: async () => { throw new Error('yahoo caído'); },
+    bajar: async (sym) => ({
+      json: sym === 'QQQ' ? cadenaU('QQQ', 656, [[657, 5000, 100], [640, 100, 3000]]) : cadenaU('SPY', 730, [[735, 5000, 100], [700, 100, 3000]]),
+      bytes: 20, ms: 2,
+    }),
+    aplicar: async (v) => { aplicadosU.push(JSON.parse(JSON.stringify(v))); return { ok: true, cambio: true }; },
+  });
+  const enDisco = JSON.parse(fs.readFileSync(path.join(dirU, 'gex-niveles.json'), 'utf8'));
+  assert.equal(enDisco.valores.nqQqqCall, enDisco.valores.nqQqqTop);
+  assert.equal(enDisco.valores.nqQqqCall, 27041.5);
+  assert.equal(enDisco.valores.nqSpyCall, enDisco.valores.nqSpyTop);
+  const rU = await gu.correr();
+  assert.equal(rU.ok, true, JSON.stringify(rU));
+  const ultU = aplicadosU.at(-1);
+  assert.equal(ultU.qqqCall, 657);
+  assert.equal(ultU.qqqTop, 657);
+  assert.equal(ultU.qqqPut, 640);
+  assert.equal(ultU.nqQqqCall, ultU.nqQqqTop);
+  assert.equal(ultU.nqQqqCall, 27041.5);
+  assert.equal(ultU.nqQqqPut, 26300);
+  assert.equal(ultU.spyCall, 735);
+  assert.equal(ultU.spyTop, 735);
+  assert.equal(ultU.spyPut, 700);
+  assert.equal(ultU.nqSpyCall, ultU.nqSpyTop);
+  assert.equal(ultU.nqSpyCall, 26500.25);
+  assert.equal(ultU.nqSpyPut, 25200);
+  assert.equal(ultU.unidos, undefined, 'la unión no se escribe como input');
+  const logU = fs.readFileSync(path.join(dirU, 'gex.log'), 'utf8');
+  assert.match(logU, /unidos por strike QQQ 657: call \+ top/);
+  assert.match(logU, /27041\.50 y 27041\.25 → 27041\.50/);
+  assert.match(logU, /unidos por strike SPY 735: call \+ top/);
+  assert.match(logU, /26500\.25 y 26500\.00 → 26500\.25/);
 }
 
 console.log('gex-walls ok');

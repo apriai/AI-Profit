@@ -1,6 +1,7 @@
 // «Gex - Put/Call Walls»: niveles 0DTE de QQQ y SPY para el indicador Pine del mismo nombre.
 // Top GEX 2 es el 2.º strike por |call GEX + put GEX|, solo si llega a UMBRAL_TOP2 (0.80) del primero.
 // Nunca es el mismo strike que Top GEX 1. Si cae en un muro ya dibujado, no es otra línea: bit 32.
+// El mismo strike de QQQ o de SPY (Call, Put, Top y los «2») sale en un solo precio de NQ. Un tick de diferencia no abre otra línea.
 // Fórmulas tal cual la especificación (GEX = gamma × OI × 100 × spot² × 0.01; calls +, puts −;
 // gamma de Black-Scholes con r = 0.04 si CBOE no la trae; Zero Gamma en una rejilla de ±5 % en pasos de 0.1 %).
 // La granja calcula cada 30 minutos de 8:00 a 16:00 ET (HORAS_ET; más una vez al arrancar). En cada corte lee una vez
@@ -450,11 +451,17 @@ export function nivelesEtf(json, ahora, r = R, claveVence, umbralTop2 = UMBRAL_T
   };
 }
 
-// NQ = ETF × (NQ ÷ ETF), redondeado a 0.25 (el tick de NQ). El mismo strike y el mismo spot dan siempre el mismo
-// número: el empate del Pine (a == b) en «Fixed NQ levels» sigue siendo el empate del strike.
+// NQ = ETF × (NQ ÷ ETF), redondeado a 0.25 (el tick de NQ). Un strike se convierte una sola vez:
+// Call Wall, Put Wall, Top GEX y los niveles «2» de ese strike reciben ese mismo precio.
+export const TICK_NQ = 0.25;
 export function aNq(nivel, nq, etf) {
   if (!(nivel > 0) || !(nq > 0) || !(etf > 0)) return null;
   return Math.round(nivel * (nq / etf) * 4) / 4;
+}
+export function aTickNq(v) {
+  const n = Number(v);
+  if (!(n > 0)) return 0;
+  return Math.round(n * 4) / 4;
 }
 
 // Un corte: los 12 niveles (y el ratio NQ/ETF) quedan en un precio de NQ que ya no depende del tick.
@@ -464,10 +471,23 @@ export function preciosNqFijos(q, s, nq) {
   if (!(nq > 0)) return null;
   const L = { qqq: q || {}, spy: s || {} };
   if (!(L.qqq.spot > 0) && !(L.spy.spot > 0)) return null;
+  // Un strike, un precio. Zero Gamma no es un strike: se convierte aparte.
+  const cache = new Map();
   const nivel = (sym, campo) => {
     const src = L[sym];
-    const v = aNq(src[campo], nq, src.spot);
-    return v == null ? 0 : v;
+    const bruto = src[campo];
+    if (!(bruto > 0) || !(src.spot > 0)) return 0;
+    if (campo === 'zeroGamma') {
+      const z = aNq(bruto, nq, src.spot);
+      return z == null ? 0 : z;
+    }
+    const strike = redondeoEtf(bruto);
+    const clave = `${sym}:${strike}`;
+    if (!cache.has(clave)) {
+      const p = aNq(strike, nq, src.spot);
+      cache.set(clave, p == null ? 0 : p);
+    }
+    return cache.get(clave);
   };
   const out = {
     nqQqqCall: nivel('qqq', 'call'), nqQqqPut: nivel('qqq', 'put'), nqQqqTop: nivel('qqq', 'top'),
@@ -607,12 +627,108 @@ const LADOS_NQ = {
   ],
 };
 function redondeoEtf(v) { return v > 0 ? Math.round(v * 100) / 100 : 0; }
-// Con fuente «anterior» un strike que no cambió conserva el precio de NQ ya escrito (no se recalcula con un ratio redondeado).
-export function aplicarLados(q, s, ladoQ, ladoS, previos) {
-  const out = {};
-  const poner = (niv, lado, filas, claveRatio) => {
-    if (!lado || !lado.ok) return;
+
+function precioDeStrike(strike, lado) {
+  if (!(strike > 0) || !lado || !lado.ok) return 0;
+  const v = lado.nq > 0 && lado.etf > 0 ? aNq(strike, lado.nq, lado.etf) : aNqRatio(strike, lado.ratio);
+  return v == null ? 0 : v;
+}
+// El primer nivel que ya tenía este strike (call, put, top, call2, put2, top2) presta su precio de NQ.
+// Así un strike quieto no se mueve, y uno que acaba de coincidir no nace a un tick de distancia.
+function precioPrevioStrike(strike, filas, previos) {
+  if (!previos || !(strike > 0)) return 0;
+  for (const [campo, claveNq, claveEtf] of filas) {
+    if (campo === 'zeroGamma') continue;
+    if (redondeoEtf(previos[claveEtf]) !== strike) continue;
+    const prevNq = Number(previos[claveNq]);
+    if (prevNq > 0) return aTickNq(prevNq);
+  }
+  return 0;
+}
+export function textoUnido(u) {
+  const partes = (u && u.partes || []).join(' + ');
+  let linea = `unidos por strike ${u.etf} ${u.strike}: ${partes}`;
+  if (u && u.distintos && u.distintos.length > 1) {
+    linea += ` (${u.distintos.map(p => aTickNq(p).toFixed(2)).join(' y ')} → ${aTickNq(u.precio).toFixed(2)})`;
+  }
+  return linea;
+}
+// Igual que el Pine: mismo strike del ETF, o precios de NQ a no más de un tick.
+export function mismoNivel(etfA, yA, etfB, yB, tick = TICK_NQ) {
+  const a = Number(etfA), b = Number(etfB), ya = Number(yA), yb = Number(yB);
+  const strike = a > 0 && b > 0 && a === b;
+  const cerca = ya > 0 && yb > 0 && Math.abs(ya - yb) <= tick + 1e-9;
+  return strike || cerca;
+}
+// Un guardado puede traer el mismo strike con dos precios de NQ (un tick). Se queda el primero.
+export function canonizarNiveles(valores) {
+  const out = { ...(valores || {}) };
+  const unidos = [];
+  for (const [etf, filas] of [['QQQ', LADOS_NQ.qqq], ['SPY', LADOS_NQ.spy]]) {
+    const grupos = new Map();
     for (const [campo, claveNq, claveEtf] of filas) {
+      if (campo === 'zeroGamma') continue;
+      const strike = redondeoEtf(out[claveEtf]);
+      if (!(strike > 0)) continue;
+      if (!grupos.has(strike)) grupos.set(strike, []);
+      grupos.get(strike).push({ campo, claveNq });
+    }
+    for (const [strike, grupo] of grupos) {
+      if (grupo.length < 2) continue;
+      const llegados = [];
+      for (const g of grupo) {
+        const p = Number(out[g.claveNq]);
+        if (!(p > 0)) continue;
+        const t = aTickNq(p);
+        if (!llegados.includes(t)) llegados.push(t);
+      }
+      const precio = llegados[0] || 0;
+      if (!(precio > 0)) continue;
+      for (const g of grupo) out[g.claveNq] = precio;
+      unidos.push({ etf, strike, partes: grupo.map(g => g.campo), precio, distintos: llegados.length > 1 ? llegados : null });
+    }
+  }
+  return { valores: out, unidos };
+}
+// Con fuente «anterior» un strike que no cambió conserva el precio de NQ ya escrito (no se recalcula con un ratio redondeado).
+// Si varios niveles caen en ese strike, todos usan ese único precio: no se vuelve a convertir el que acaba de llegar.
+export function aplicarLados(q, s, ladoQ, ladoS, previos, informe) {
+  const out = {};
+  const unidos = [];
+  const poner = (etf, niv, lado, filas, claveRatio) => {
+    if (!lado || !lado.ok) return;
+    const grupos = new Map();
+    for (const fila of filas) {
+      const [campo, claveNq] = fila;
+      if (campo === 'zeroGamma') continue;
+      const strike = redondeoEtf(niv && niv[campo]);
+      if (!(strike > 0)) { out[claveNq] = 0; continue; }
+      if (!grupos.has(strike)) grupos.set(strike, []);
+      grupos.get(strike).push(fila);
+    }
+    const canon = new Map();
+    for (const [strike, grupo] of grupos) {
+      let precio = lado.fuente === 'anterior' ? precioPrevioStrike(strike, filas, previos) : 0;
+      if (!(precio > 0)) precio = precioDeStrike(strike, lado);
+      canon.set(strike, precio);
+      if (grupo.length < 2 || !(precio > 0)) continue;
+      const llegados = [];
+      for (const [, claveNq, claveEtf] of grupo) {
+        const prevEtf = previos ? redondeoEtf(previos[claveEtf]) : 0;
+        const prevNq = previos ? Number(previos[claveNq]) : NaN;
+        const suelto = lado.fuente === 'anterior' && prevNq > 0 && prevEtf === strike
+          ? aTickNq(prevNq)
+          : precioDeStrike(strike, lado);
+        if (suelto > 0 && !llegados.includes(suelto)) llegados.push(suelto);
+      }
+      unidos.push({ etf, strike, partes: grupo.map(g => g[0]), precio, distintos: llegados.length > 1 ? llegados : null });
+    }
+    for (const [campo, claveNq, claveEtf] of filas) {
+      if (campo !== 'zeroGamma') {
+        const strike = redondeoEtf(niv && niv[campo]);
+        out[claveNq] = strike > 0 ? (canon.get(strike) || 0) : 0;
+        continue;
+      }
       const nivel = niv && niv[campo];
       const prevEtf = previos ? Number(previos[claveEtf]) : NaN;
       const prevNq = previos ? Number(previos[claveNq]) : NaN;
@@ -624,8 +740,9 @@ export function aplicarLados(q, s, ladoQ, ladoS, previos) {
     }
     if (lado.ratio > 0) out[claveRatio] = lado.ratio;
   };
-  poner(q, ladoQ, LADOS_NQ.qqq, 'nqRatioQqq');
-  poner(s, ladoS, LADOS_NQ.spy, 'nqRatioSpy');
+  poner('QQQ', q, ladoQ, LADOS_NQ.qqq, 'nqRatioQqq');
+  poner('SPY', s, ladoS, LADOS_NQ.spy, 'nqRatioSpy');
+  if (informe) informe.unidos = unidos;
   return out;
 }
 
@@ -855,7 +972,8 @@ function leerGuardado(dir) {
       if (!Number.isFinite(Number(j.valores[k]))) j.valores[k] = 0;
     }
     const nq = Number(j.nq);
-    return { turno: String(j.turno), at: String(j.at || ''), valores: j.valores, nq: nq > 0 ? nq : null, qqq: {}, spy: {}, qqqMs: 0, spyMs: 0, calculoMs: 0, zgMs: 0, t0: Date.now(), faltaSigno };
+    const canon = canonizarNiveles(j.valores);
+    return { turno: String(j.turno), at: String(j.at || ''), valores: canon.valores, nq: nq > 0 ? nq : null, qqq: {}, spy: {}, qqqMs: 0, spyMs: 0, calculoMs: 0, zgMs: 0, t0: Date.now(), faltaSigno, unidosCargados: canon.unidos };
   } catch { return null; }
 }
 function guardar(dir, u) {
@@ -925,6 +1043,13 @@ export function crearGexWalls(opts = {}) {
   let arranque = true;
   // Lo último calculado se guarda: tras un reinicio, una actualización del indicador o un feriado se vuelve a poner lo de antes.
   let ultimo = leerGuardado(opts.dir); // { turno, at, valores, qqq, spy }
+  if (ultimo && Array.isArray(ultimo.unidosCargados) && ultimo.unidosCargados.some(u => u.distintos && u.distintos.length > 1)) {
+    const atCarga = new Date(ahora()).toISOString();
+    for (const u of ultimo.unidosCargados) {
+      if (u.distintos && u.distintos.length > 1) anotar(opts.dir, `${atCarga} ${textoUnido(u)}`);
+    }
+    guardar(opts.dir, ultimo);
+  }
   // Último ratio que sí salió de precios del mismo instante. Si la cotización falla, se reusa y no se parte el NQ vivo entre el spot atrasado.
   let ratioPrevio = {
     qqq: ultimo && Number(ultimo.valores.nqRatioQqq) > 0 ? Number(ultimo.valores.nqRatioQqq) : null,
@@ -1046,7 +1171,9 @@ export function crearGexWalls(opts = {}) {
       const extra = cotizError ? `: ${cotizError}` : '';
       return { ok: false, motivo: `ratio: sin cotización sincronizada (no uso el spot atrasado de CBOE)${extra}` };
     }
-    Object.assign(r.valores, aplicarLados(r.qqq, r.spy, qqq, spy, previos));
+    const informe = {};
+    Object.assign(r.valores, aplicarLados(r.qqq, r.spy, qqq, spy, previos, informe));
+    r.unidos = informe.unidos || [];
     if (qqq.ok && qqq.fuente !== 'anterior') ratioPrevio.qqq = qqq.ratio;
     if (spy.ok && spy.fuente !== 'anterior') ratioPrevio.spy = spy.ratio;
     r.nq = px;
@@ -1091,6 +1218,9 @@ export function crearGexWalls(opts = {}) {
           anotar(opts.dir, linea);
           falloHasta = ahora() + (opts.reintentoMs || 2 * 60 * 1000);
           return { error: fijo.motivo, linea };
+        }
+        if (Array.isArray(r.unidos)) {
+          for (const u of r.unidos) anotar(opts.dir, `${r.at} ${textoUnido(u)}`);
         }
         hecho = turno; arranque = false;
         if (!r.qqq.contratos && !r.spy.contratos) {
