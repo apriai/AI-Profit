@@ -21,7 +21,7 @@ import { anotarPuntos, cerrarSesion, cierreDesdeEjecuciones, roundTrips } from '
 import { leerEventosDesde, inicioDiaFarm } from './eventos-ventana.mjs';
 import { crearAlgoTv } from './pine-algo.mjs';
 import { manejar } from './rutas-api.mjs';
-import { leerStore, registroNuevaEval, pnlDiaCuenta, netoDeHistorial, lineaSinCoincidencia } from './sesion-saldo.mjs';
+import { leerStore, registroNuevaEval, pnlDiaCuenta, netoDeHistorial, lineaSinCoincidencia, tradesHistorial, corregirInicioProvisional } from './sesion-saldo.mjs';
 const DIR = dataDir();
 console.log('datos:', DIR);
 const TV = TV_CLI;
@@ -99,13 +99,17 @@ function save(c) {
     // cuenta de evaluación vista por primera vez en una granja que ya tenía cuentas: el día empieza en el saldo de sesión del bróker; si no viene, en esta primera lectura (P&L del día 0 hasta que se mueva). No se usa el saldo del plan. Instalación nueva (sod vacío): se mantiene la primera lectura.
     const planAhora = rulesOf(c.id, { balance: a.balance, equity: a.equity, peak: s && s.peak, inicio: s && s.inicio, lastBal: a.balance, planSaldo: s && s.planSaldo });
     const nuevaEval = !s && typeOf(c.id) === 'eval' && Object.keys(sod.accounts).length > 0;
+    const tradesHoy = () => { try { return tradesHistorial(DIR, day, c.id); } catch { return null; } };
     if (!s || s.day !== day) {
       if (nuevaEval) {
-        const reg = registroNuevaEval({ day, balance: a.balance, sessionStart: sessionStartDe(c), planStart: planAhora.start, plan: planAhora.size });
+        const reg = registroNuevaEval({ day, balance: a.balance, sessionStart: sessionStartDe(c), planStart: planAhora.start, plan: planAhora.size, trades: tradesHoy() });
         sod.accounts[c.id] = { day: reg.day, bal: reg.bal, inicio: reg.inicio, planSaldo: reg.planSaldo, plan: reg.plan, lastBal: reg.lastBal, sesionFuente: reg.sesionFuente, sesionFiable: reg.sesionFiable };
       } else sod.accounts[c.id] = { ...(s || {}), ...(s && s.lastBal != null && !fueraDeSesion() ? { peak: Math.max(planAhora.start, s.peak ?? 0, s.lastBal) } : {}), day, bal: s && s.lastBal != null ? s.lastBal : a.balance, lastBal: a.balance, ...(s && s.day && s.lastBal != null && s.bal != null ? { prev: { day: s.day, pnl: netoSesionGuardado(s.day, c.id) ?? Math.round((s.lastBal - s.bal) * 100) / 100 } } : {}) };
+    } else {
+      s.lastBal = a.balance;
+      const corr = corregirInicioProvisional(s, { balance: a.balance, trades: tradesHoy(), sessionStart: sessionStartDe(c) });
+      if (corr) { s.bal = corr.bal; s.sesionFuente = corr.fuente; s.sesionFiable = true; }
     }
-    else s.lastBal = a.balance;
     sod.accounts[c.id].readAt = a.readAt;
     sod.accounts[c.id].lastAt = a.readAt;
     sod.accounts[c.id].type = a.type;

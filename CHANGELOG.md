@@ -10,6 +10,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.16] — 2026-12-01
+### Corregido
+- **El P&L de sesión de una evaluación nueva ya no usa una primera lectura tardía.** Si la granja ve la cuenta por primera vez después de trades de hoy (por ejemplo, el recorrido de saldos se saltó mientras había una posición abierta), no congela ese saldo como inicio. Con trades netos del bróker, el inicio es saldo − suma. Una foto ya guardada como «primera lectura» se corrige sola. En una cuenta de LucidFlex 25K creada hoy, un saldo de 25,414 no puede mostrar «P&L sesión +493» (eso implicaba un inicio de 24,921): queda +414, el mismo que el P&L total desde 25,000. El saldo del plan no se usa como atajo: una eval ya existente que entra a la granja a mitad de semana sigue sin arrancar el día en 25.000.
+### Notas
+- El saldo, el P&L total, la meta y el DD restante no salían de ese inicio de sesión. El P&L de hoy de la barra sigue saliendo de los trades.
+- La prueba usa datos de muestra (saldo 25,414, primera lectura 24,921, trades netos +414).
+- En `motor/Granja-de-Cuentas-v2.html` solo cambia el texto de respaldo de la versión, `v0.13.16`.
+- Esta versión parte de la 0.13.14. La 0.13.15 (× en estrategias y CBOE) está en un PR abierto y no va aquí.
+
 ## [0.13.14] — 2026-12-01
 ### Corregido
 - **Ninguna etiqueta del GEX ni de la sesión muestra un precio de NQ.** En el gráfico de Josue seguían «NQ Top GEX 27,041.25 (657)», «SPY Zero γ 27,010.75 (730.46)» y «Overnight High 27165.50». El fuente de la 0.13.12 y la 0.13.13 ya no armaba ese texto: el gráfico seguía con la revisión vieja de Pine. TradingView trata `last` como la copia que ya tenía en caché. Si el guardado no devuelve el número de revisión, la granja ya no inserta `last` y no marca el estudio como montado. Al subir el manifiesto se quitan y se vuelven a insertar «Gex - Put/Call Walls» y «Session Levels (High/Lows)».

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   diaSesion, aplicarLectura, inicioReconstruido, tradeFiable, leerStore, aplicarEnRespuesta,
+  inicioDiaNuevaEval, registroNuevaEval, corregirInicioProvisional, iniciosConocidos,
 } from './sesion-saldo.mjs';
 
 const iso = s => new Date(s).toISOString();
@@ -94,5 +95,62 @@ const out2 = aplicarEnRespuesta({ ok: true, accounts: [{ name: 'CUENTA-A', balan
 assert.equal(out2.accounts[0].sessionStartBalance, 24802.5, 'una foto guardada no se reemplaza');
 assert.equal(out2.accounts[0].sessionPnl, -702.5);
 assert.ok(fs.existsSync(path.join(dir, 'sesion-saldo.json')));
+
+
+// Cuenta nueva de hoy (caso Josue, 1 dic 2026): la granja la vio tarde.
+// Saldo actual 25,414. Primera lectura 24,921 (ya había un −79). Trades netos +414.
+// El inicio de sesión es 25,000, no 24,921. El P&L de sesión es +414, no +493.
+const josueTrades = [
+  { pnl: -79, fuente: 'broker' },
+  { pnl: 493, fuente: 'broker' },
+];
+assert.equal(inicioReconstruido(25414, josueTrades), 25000);
+assert.equal(inicioDiaNuevaEval({ balance: 25414, sessionStart: null, trades: josueTrades }).bal, 25000);
+assert.equal(inicioDiaNuevaEval({ balance: 25414, sessionStart: null, trades: josueTrades }).fuente, 'saldo menos trades del bróker');
+const regJosue = registroNuevaEval({ day: '2026-12-01', balance: 25414, sessionStart: null, planStart: 25000, plan: '25K', trades: josueTrades });
+assert.equal(regJosue.bal, 25000);
+assert.equal(regJosue.inicio, 25000, 'el plan sigue en 25.000');
+assert.equal(regJosue.dayPnl, 414);
+assert.notEqual(regJosue.dayPnl, 493);
+
+// Primera lectura sola, sin trades: se guarda, y más tarde se corrige.
+const tardePrimera = { cuentas: {} };
+const ahoraJosue = Date.parse('2026-12-01T16:00:00Z'); // 11:00 ET del 1 dic, sesión del 1
+r = aplicarLectura(tardePrimera, { id: 'LFE00000000000029', balance: 24921, now: ahoraJosue });
+assert.equal(r.fuente, 'primera lectura');
+assert.equal(r.sessionStartBalance, 24921);
+assert.equal(r.sessionPnl, 0);
+r = aplicarLectura(tardePrimera, { id: 'LFE00000000000029', balance: 25414, now: ahoraJosue + 3600e3, trades: josueTrades });
+assert.equal(r.fuente, 'saldo menos trades del bróker');
+assert.equal(r.sessionStartBalance, 25000, 'la primera lectura tardía se corrige');
+assert.equal(r.sessionPnl, 414);
+assert.equal(r.creado, true);
+assert.equal(tardePrimera.cuentas['LFE00000000000029'][r.session].corregidoDe, 24921);
+
+// sod.json con primera lectura 24,921 no impide la corrección por trades.
+const dirJosue = fs.mkdtempSync(path.join(os.tmpdir(), 'sesion-saldo-josue-'));
+fs.mkdirSync(path.join(dirJosue, 'historial'));
+fs.writeFileSync(path.join(dirJosue, 'sod.json'), JSON.stringify({
+  accounts: { 'LFE00000000000029': { day: '2026-12-01', bal: 24921, inicio: 25000, lastBal: 25414, sesionFuente: 'primera lectura', sesionFiable: true } },
+}));
+fs.writeFileSync(path.join(dirJosue, 'historial', '2026-12-01.json'), JSON.stringify({
+  cuentas: { 'LFE00000000000029': { trades: josueTrades } },
+}));
+const iniciosMalos = iniciosConocidos(dirJosue, { accounts: { 'LFE00000000000029': { startOfDay: 24921, tradingDay: '2026-12-01', sesionFuente: 'primera lectura' } } }, ahoraJosue);
+assert.equal(iniciosMalos['LFE00000000000029'], undefined, 'una primera lectura tardía no se usa como inicio conocido');
+const outJosue = aplicarEnRespuesta(
+  { ok: true, accounts: [{ name: 'LFE00000000000029', balance: 25414 }] },
+  { dir: dirJosue, state: { accounts: { 'LFE00000000000029': { startOfDay: 24921, tradingDay: '2026-12-01', sesionFuente: 'primera lectura' } } }, now: ahoraJosue + 3600e3 },
+);
+assert.equal(outJosue.accounts[0].sessionStartBalance, 25000);
+assert.equal(outJosue.accounts[0].sessionPnl, 414);
+assert.equal(outJosue.accounts[0].sessionFuente, 'saldo menos trades del bróker');
+
+const corr = corregirInicioProvisional(
+  { bal: 24921, sesionFuente: 'primera lectura' },
+  { balance: 25414, trades: josueTrades },
+);
+assert.equal(corr.bal, 25000);
+assert.equal(corregirInicioProvisional({ bal: 25000, sesionFuente: 'saldo menos trades del bróker' }, { balance: 25414, trades: josueTrades }), null, 'un inicio ya reconstruido no se toca');
 
 console.log('sesion-saldo ok', iso(tarde));

@@ -39,6 +39,26 @@ export function inicioReconstruido(balance, trades) {
   return r2(balance - trades.reduce((a, t) => a + t.pnl, 0));
 }
 
+export function esInicioProvisional(fuente) {
+  return String(fuente || '') === 'primera lectura';
+}
+
+// Una primera lectura tardía no se queda congelada: si más tarde hay saldo de sesión
+// del bróker o trades netos del bróker, se corrige el inicio.
+export function corregirInicioProvisional(inicio, { balance, trades, sessionStart } = {}) {
+  if (!inicio || !esInicioProvisional(inicio.fuente || inicio.sesionFuente)) return null;
+  const anterior = inicio.bal ?? inicio.balance;
+  if (typeof sessionStart === 'number' && Number.isFinite(sessionStart)) {
+    const bal = r2(sessionStart);
+    if (typeof anterior === 'number' && bal === r2(anterior)) return null;
+    return { bal, fuente: 'saldo de sesión del bróker' };
+  }
+  const recon = inicioReconstruido(balance, trades);
+  if (recon == null) return null;
+  if (typeof anterior === 'number' && recon === r2(anterior)) return null;
+  return { bal: recon, fuente: 'saldo menos trades del bróker' };
+}
+
 function inicioPara(inicios, id) {
   if (!inicios || !id) return null;
   if (typeof inicios[id] === 'number' && Number.isFinite(inicios[id])) return inicios[id];
@@ -46,10 +66,12 @@ function inicioPara(inicios, id) {
   return null;
 }
 
-// Si ya hay foto de esta sesión, no se mueve. Si no, se usa el saldo que el
-// servidor ya vio al empezar (sod / startOfDay). Si no hay, y todos los trades
-// de la sesión son del bróker y netos, el inicio es saldo − suma. Si no, la
-// primera lectura de esta sesión.
+// Si ya hay foto de esta sesión, no se mueve, salvo una «primera lectura»
+// tardía: esa se corrige con el saldo de sesión del bróker o con saldo − suma
+// de trades netos. Si no hay foto, se usa el saldo que el servidor ya vio al
+// empezar (sod / startOfDay), si no es también una primera lectura. Si no hay,
+// y todos los trades de la sesión son del bróker y netos, el inicio es saldo −
+// suma. Si no, la primera lectura de esta sesión.
 export function aplicarLectura(store, { id, balance, now = Date.now(), trades = null, inicioConocido = null } = {}) {
   const session = diaSesion(now);
   const idKey = String(id || '');
@@ -59,6 +81,13 @@ export function aplicarLectura(store, { id, balance, now = Date.now(), trades = 
   const porDia = (cuentas[idKey] ||= {});
   let snap = porDia[session];
   let creado = false;
+  if (snap && typeof snap.balance === 'number' && Number.isFinite(snap.balance)) {
+    const corr = corregirInicioProvisional(snap, { balance, trades, sessionStart: inicioConocido });
+    if (corr) {
+      snap = porDia[session] = { balance: corr.bal, at: new Date(now).toISOString(), fuente: corr.fuente, corregidoDe: snap.balance };
+      creado = true;
+    }
+  }
   if (!snap || typeof snap.balance !== 'number' || !Number.isFinite(snap.balance)) {
     let start = null;
     let fuente = null;
@@ -105,11 +134,16 @@ export function iniciosConocidos(dir, state, now = Date.now()) {
   try {
     const sod = JSON.parse(fs.readFileSync(path.join(dir, 'sod.json'), 'utf8'));
     for (const [id, s] of Object.entries((sod && sod.accounts) || {})) {
-      if (s && s.day === session && typeof s.bal === 'number' && Number.isFinite(s.bal)) out[id] = s.bal;
+      if (!s || s.day !== session || typeof s.bal !== 'number' || !Number.isFinite(s.bal)) continue;
+      // Una primera lectura tardía no manda sobre los trades del bróker.
+      if (esInicioProvisional(s.sesionFuente)) continue;
+      out[id] = s.bal;
     }
   } catch {}
   for (const [id, a] of Object.entries((state && state.accounts) || {})) {
-    if (a && a.tradingDay === session && typeof a.startOfDay === 'number' && Number.isFinite(a.startOfDay)) out[id] = a.startOfDay;
+    if (!a || a.tradingDay !== session || typeof a.startOfDay !== 'number' || !Number.isFinite(a.startOfDay)) continue;
+    if (esInicioProvisional(a.sesionFuente)) continue;
+    out[id] = a.startOfDay;
   }
   return out;
 }
@@ -134,7 +168,8 @@ export function anotarCuentas(respuesta, store, { now = Date.now(), inicios = {}
     const ya = store.cuentas && store.cuentas[id] && store.cuentas[id][session];
     const inicioConocido = inicioPara(inicios, id);
     let trades = null;
-    if (!(ya && typeof ya.balance === 'number') && inicioConocido == null && typeof leerTrades === 'function') {
+    const provisional = !ya || typeof ya.balance !== 'number' || esInicioProvisional(ya.fuente);
+    if (provisional && typeof leerTrades === 'function') {
       try { trades = leerTrades(id, session); } catch { trades = null; }
     }
     const r = aplicarLectura(store, { id, balance, now, trades, inicioConocido });
@@ -159,11 +194,19 @@ export function aplicarEnRespuesta(respuesta, { dir, state, now = Date.now() } =
 }
 
 // Inicio del día de una evaluación que la granja ve por primera vez.
-// Manda el saldo de sesión del bróker. Si no viene, la primera lectura
-// (el P&L del día queda en 0 hasta que el saldo se mueva). El saldo del plan no sirve.
-export function inicioDiaNuevaEval({ balance, sessionStart } = {}) {
+// Manda el saldo de sesión del bróker. Si no viene, y hay trades netos del bróker,
+// el inicio es saldo − suma. Si no, la primera lectura (el P&L del día queda en 0
+// hasta que el saldo se mueva). El saldo del plan no sirve: una eval ya existente
+// que entra a la granja a mitad de semana no empezó el día en 25.000.
+// Una primera lectura tardía (la granja vio la cuenta después de trades de hoy)
+// se corrige después con corregirInicioProvisional.
+export function inicioDiaNuevaEval({ balance, sessionStart, trades } = {}) {
   if (typeof sessionStart === 'number' && Number.isFinite(sessionStart)) {
     return { bal: r2(sessionStart), fuente: 'saldo de sesión del bróker', fiable: true };
+  }
+  const recon = inicioReconstruido(balance, trades);
+  if (recon != null) {
+    return { bal: recon, fuente: 'saldo menos trades del bróker', fiable: true };
   }
   if (typeof balance === 'number' && Number.isFinite(balance)) {
     return { bal: r2(balance), fuente: 'primera lectura', fiable: true };
@@ -177,8 +220,8 @@ export function pnlDiaCuenta(netoHist, balance, inicio) {
   return null;
 }
 
-export function registroNuevaEval({ day, balance, sessionStart, planStart, plan } = {}) {
-  const ini = inicioDiaNuevaEval({ balance, sessionStart });
+export function registroNuevaEval({ day, balance, sessionStart, planStart, plan, trades } = {}) {
+  const ini = inicioDiaNuevaEval({ balance, sessionStart, trades });
   return {
     day, bal: ini.bal, inicio: planStart, planSaldo: plan, plan, lastBal: balance,
     sesionFuente: ini.fuente, sesionFiable: ini.fiable,
