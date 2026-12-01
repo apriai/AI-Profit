@@ -107,7 +107,7 @@ const josueTrades = [
 assert.equal(inicioReconstruido(25414, josueTrades), 25000);
 assert.equal(inicioDiaNuevaEval({ balance: 25414, sessionStart: null, trades: josueTrades }).bal, 25000);
 assert.equal(inicioDiaNuevaEval({ balance: 25414, sessionStart: null, trades: josueTrades }).fuente, 'saldo menos trades del bróker');
-const regJosue = registroNuevaEval({ day: '2026-12-01', balance: 25414, sessionStart: null, planStart: 25000, plan: '25K', trades: josueTrades });
+const regJosue = registroNuevaEval({ day: '2026-12-01', balance: 25414, sessionStart: null, planStart: 25000, plan: '25K', trades: josueTrades, huella: true });
 assert.equal(regJosue.bal, 25000);
 assert.equal(regJosue.inicio, 25000, 'el plan sigue en 25.000');
 assert.equal(regJosue.dayPnl, 414);
@@ -131,7 +131,10 @@ assert.equal(tardePrimera.cuentas['LFE00000000000029'][r.session].corregidoDe, 2
 const dirJosue = fs.mkdtempSync(path.join(os.tmpdir(), 'sesion-saldo-josue-'));
 fs.mkdirSync(path.join(dirJosue, 'historial'));
 fs.writeFileSync(path.join(dirJosue, 'sod.json'), JSON.stringify({
-  accounts: { 'LFE00000000000029': { day: '2026-12-01', bal: 24921, inicio: 25000, lastBal: 25414, sesionFuente: 'primera lectura', sesionFiable: true } },
+  accounts: {
+    'LFE00000000000028': { day: '2026-12-01', bal: 25100, inicio: 25000, lastBal: 25154, type: 'eval', prev: { day: '2026-11-30', pnl: 54 } },
+    'LFE00000000000029': { day: '2026-12-01', bal: 24921, inicio: 25000, lastBal: 25414, type: 'eval', sesionFuente: 'primera lectura', sesionFiable: true },
+  },
 }));
 fs.writeFileSync(path.join(dirJosue, 'historial', '2026-12-01.json'), JSON.stringify({
   cuentas: { 'LFE00000000000029': { trades: josueTrades } },
@@ -144,7 +147,7 @@ const outJosue = aplicarEnRespuesta(
 );
 assert.equal(outJosue.accounts[0].sessionStartBalance, 25000);
 assert.equal(outJosue.accounts[0].sessionPnl, 414);
-assert.equal(outJosue.accounts[0].sessionFuente, 'saldo menos trades del bróker');
+assert.equal(outJosue.accounts[0].sessionFuente, 'cuenta nueva: saldo del plan', 'sin huella previa es una cuenta de hoy: arranca en el saldo del plan');
 
 const corr = corregirInicioProvisional(
   { bal: 24921, sesionFuente: 'primera lectura' },
