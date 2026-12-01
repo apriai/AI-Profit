@@ -1,4 +1,5 @@
 //@version=6
+// profito-marca: gex-etiqueta-v12
 indicator("Gex - Put/Call Walls", shorttitle = "Gex - Put/Call Walls", overlay = true, max_boxes_count = 20, max_lines_count = 20, max_labels_count = 20)
 
 // ───────── Mode ─────────
@@ -288,10 +289,10 @@ drawLine(line ln, float y, color c, int transp, string st, bool show) =>
         line.set_xy2(res, bar_index, y)
     res
 
-// "<name> (<ETF strike>)". The line stays at y. The label does not print that NQ price.
-// (+)/(−), 🔥 and ⚡ are inside the name. The parentheses are the strike (Zero γ: the ETF level).
+// "<name> (<strike>)". The line stays at y. No NQ price in the text.
+// (+)/(−), 🔥 and ⚡ are inside the name. Zero Gamma is rounded to a whole number.
 drawLabel(label lb, float y, string name, float strike, color c, int off, bool show) =>
-    string txt = name + " (" + str.tostring(strike) + ")"
+    string txt = name + " (" + str.tostring(math.round(strike)) + ")"
     label res = lb
     if not show or na(y)
         label.delete(res)
@@ -418,8 +419,8 @@ if barstate.islast
     lbSCW  := drawLabel(lbSCW,  ySCW,  nSCW,  spyCW,  cSCall, lblOff, true)
     lbSPW  := drawLabel(lbSPW,  ySPW,  nSPW,  spyPW,  cSPut,  lblOff, showSPW)
     lbSTop := drawLabel(lbSTop, ySTop, nSTop, spyTop, cSTop,  topOff, showSTop)
-    lbQZG  := drawLabel(lbQZG,  yQZG,  "NQ Zero γ",  qqqZG,  cQZG,   topOff, showQZG)
-    lbSZG  := drawLabel(lbSZG,  ySZG,  "SPY Zero γ",  spyZG,  cSZG,   topOff, showSZG)
+    lbQZG  := drawLabel(lbQZG,  yQZG,  "NQ Zero Gamma",  qqqZG,  cQZG,   topOff, showQZG)
+    lbSZG  := drawLabel(lbSZG,  ySZG,  "SPY Zero Gamma",  spyZG,  cSZG,   topOff, showSZG)
 
     bxQCW2 := drawZoneSec(bxQCW2, yQCW2, hwQ, cQCall, showQCW2)
     bxQPW2 := drawZoneSec(bxQPW2, yQPW2, hwQ, cQPut,  showQPW2)

@@ -1,4 +1,5 @@
 //@version=6
+// profito-marca: sesion-etiqueta-v3
 indicator("Session Levels (High/Lows)", "NQ Sess Lvls", overlay = true, max_lines_count = 20, max_labels_count = 20)
 
 // Updates by itself every day. Lines start at the candle that made the high/low and extend to the right.

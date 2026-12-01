@@ -53,4 +53,37 @@ const p = revisarPine(plantilla, 'js.pine');
 assert.ok(p.some(e => e.clase === 'plantilla'));
 assert.ok(p.some(e => e.clase === 'hueco'));
 
+// Ninguna etiqueta lleva un precio de NQ (5 dígitos o 27,041.50). Datos de muestra, no el gráfico.
+const precioNq = /\d{2},\d{3}(?:\.\d+)?|\b\d{5}(?:\.\d+)?\b/;
+const sesion = fs.readFileSync(path.join(pineDir, 'session-levels.pine'), 'utf8');
+for (const [nombre, src] of [['gex', gex], ['sesion', sesion]]) {
+  assert.equal(/str\.tostring\(\s*y\b/.test(src), false, nombre + ' no convierte el precio de la línea');
+  assert.equal(/format\.mintick/.test(src), false, nombre);
+  assert.equal(/#,##0/.test(src), false, nombre);
+}
+assert.match(gex, /str\.tostring\(math\.round\(strike\)\)/);
+assert.match(gex, /"NQ Zero Gamma"/);
+assert.match(gex, /"SPY Zero Gamma"/);
+assert.match(sesion, /"Overnight High"/);
+assert.match(sesion, /"Yesterday High"/);
+assert.match(sesion, /"Yesterday Low"/);
+assert.match(sesion, /"Overnight Low"/);
+function etiqueta(nombre, nivel) {
+  return nombre + ' (' + Math.round(Number(nivel)) + ')';
+}
+const muestras = [
+  'NQ Call Wall + Top GEX (+) \u{1F525} (657)',
+  'NQ Call + Put Wall (660)',
+  'NQ Top GEX (+) (657)',
+  'SPY Call + Put Wall + Top GEX (+) \u{1F525} (735)',
+  'SPY Put Wall (735)',
+  etiqueta('NQ Zero Gamma', 650),
+  etiqueta('SPY Zero Gamma', 730.46),
+  'Overnight High',
+  'Yesterday High',
+  'Yesterday Low',
+];
+assert.equal(etiqueta('SPY Zero Gamma', 730.46), 'SPY Zero Gamma (730)');
+for (const t of muestras) assert.equal(precioNq.test(t), false, t);
+
 console.log('pine-sintaxis ok');

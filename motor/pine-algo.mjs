@@ -159,8 +159,11 @@ export function ultimoInputDe(source) {
   return n > 0 ? `in_${n - 1}` : '';
 }
 
-// Título del último input, para comprobar que pine-facade guardó esta fuente.
+// Título del último input, o la marca `// profito-marca: ...` si el script la trae.
+// La marca cambia cuando el texto de las etiquetas cambia y los inputs no: así un guardado viejo no pasa por el mismo título.
 export function marcaFuente(source) {
+  const marcaNueva = /\/\/\s*profito-marca:\s*(\S+)/.exec(String(source || ''));
+  if (marcaNueva) return marcaNueva[1];
   let marca = '';
   for (const l of String(source || '').split('\n')) {
     const m = l.match(/input\.(float|int|bool|string|color|timeframe|source|session|time|price|symbol|text_area)\((.*)/) || l.match(/\binput\s*\((.*)/);
@@ -422,16 +425,24 @@ return (async function(){
   }
   if(guardadoOk){
     var remoto=await leerUltima(guardado);
+    var delGuardado=pineVer;
     if(remoto&&remoto.version&&!pineVer) pineVer=remoto.version;
-    // Sin número de revisión, «last» vuelve a ser la copia en caché. Si además el servidor
-    // sigue sin esta fuente, no se quita el estudio del gráfico.
-    if(!pineVer && D.marca && remoto && remoto.source && remoto.source.indexOf(D.marca)<0){
-      return {ok:false, estado:'error', motivo:'pine-facade no quedó con esta fuente (falta «'+D.marca+'»)', scriptId:guardado||id, pineVersion:''};
+    // get/last a veces sigue siendo la copia en caché. Si no trae la marca de esta fuente,
+    // ese número no sirve: insertarlo dejaría las etiquetas viejas.
+    if(D.marca && remoto && remoto.source && remoto.source.indexOf(D.marca)<0){
+      if(!delGuardado) pineVer='';
+      if(!pineVer) return {ok:false, estado:'error', motivo:'pine-facade no quedó con esta fuente (falta «'+D.marca+'»)', scriptId:guardado||id, pineVersion:''};
     }
   }
   abrirEditor();
   escribirEditor();
   var tras=lista();
+  // «last» es la revisión que TradingView ya tenía en caché. Un cambio de etiquetas no agrega inputs,
+  // así que un estudio viejo igual trae in_65 y se marcaría montado. Sin número de revisión no se inserta.
+  var hayQueActualizar=!!(D.forzar || (D.versionGuardada && D.versionGuardada!==D.version));
+  if(hayQueActualizar && !pineVer){
+    return {ok:false, estado:'error', motivo:'el guardado no devolvió la revisión nueva; no inserto last (sería la copia vieja del gráfico)', fuenteVieja:true, scriptId:guardado||id, pineVersion:'', plan:'actualizar'};
+  }
   var studyId='';
   // La instancia ya montada sigue anclada a la revisión vieja del layout. Hay que quitarla y poner la última.
   var reemplazar=!!(guardadoOk && tras.length && (D.forzar || D.versionGuardada!==D.version));

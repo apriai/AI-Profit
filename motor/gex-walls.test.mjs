@@ -410,7 +410,7 @@ assert.deepEqual(man.map(m => m.nombre), ['Profito Algoritmo', GEX_WALLS_NOMBRE,
 const sess = fs.readFileSync(new URL('./pine/' + man[2].archivo, import.meta.url), 'utf8');
 assert.match(sess, /indicator\("Session Levels \(High\/Lows\)"/);
 assert.doesNotMatch(sess, /indicator\("NQ Session Levels/);
-assert.equal(man.find(m => m.nombre === 'Session Levels (High/Lows)').version, '2');
+assert.equal(man.find(m => m.nombre === 'Session Levels (High/Lows)').version, '3');
 assert.match(sess, /label\.new\(bar_index \+ lblOff, y, txt,/);
 assert.doesNotMatch(sess, /str\.tostring\(y/);
 assert.doesNotMatch(sess, /format\.mintick/);
@@ -424,7 +424,15 @@ assert.match(pine, /float fixedHW\s+= input\.float\(9\.0/);
 assert.doesNotMatch(pine, /input\.float\(20\.0,\s*"Fixed: ± points"/);
 assert.match(pine, /int\s+fillTr\s+= input\.int\(88/);
 assert.match(pine, /line\.style_dotted, showSZG/);
-assert.match(pine, /"NQ Zero γ"/);
+assert.match(pine, /"NQ Zero Gamma"/);
+assert.match(pine, /"SPY Zero Gamma"/);
+assert.match(pine, /str\.tostring\(math\.round\(strike\)\)/);
+assert.doesNotMatch(pine, /str\.tostring\(y/);
+assert.doesNotMatch(pine, /#,##0/);
+assert.doesNotMatch(sess, /str\.tostring\(y/);
+assert.doesNotMatch(sess, /format\.mintick/);
+assert.match(sess, /profito-marca: sesion-etiqueta-v3/);
+assert.match(pine, /profito-marca: gex-etiqueta-v12/);
 const html = fs.readFileSync(new URL('./Granja-de-Cuentas-v2.html', import.meta.url), 'utf8');
 assert.match(html, /if \(a\.estado === 'instalado'\) return 'Instalado';/);
 assert.doesNotMatch(html, /'instalado v' \+/);
@@ -500,7 +508,7 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   assert.doesNotMatch(pineTxt, /\t/);
   // El manifiesto sube de versión: con la misma versión el instalador no reinstala el Pine (plan «nada»).
   const man2 = JSON.parse(fs.readFileSync(new URL('./pine/manifest.json', import.meta.url), 'utf8'));
-  assert.equal(man2.find(m => m.nombre === GEX_WALLS_NOMBRE).version, '11');
+  assert.equal(man2.find(m => m.nombre === GEX_WALLS_NOMBRE).version, '12');
   // El precio dibujado en Fixed no sigue el ratio vivo. La etiqueta sigue usando el strike del ETF.
   assert.match(pineTxt, /halfWidth\(qqqStep, useLive \? qR : qqqRatioIn\)/);
   assert.match(pineTxt, /halfWidth\(spyStep, useLive \? sR : spyRatioIn\)/);
@@ -510,7 +518,7 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   assert.match(pineTxt, /drawLabel\(lbSCW,\s+ySCW,\s+nSCW,\s+spyCW,/);
   assert.match(pineTxt, /drawLabel\(lbQCW2, yQCW2, nQCW2, qqqCW2,/);
   assert.match(pineTxt, /drawLabel\(lbSPW2, ySPW2, nSPW2, spyPW2,/);
-  assert.match(pineTxt, /string txt = name \+ " \(" \+ str\.tostring\(strike\) \+ "\)"/);
+  assert.match(pineTxt, /string txt = name \+ " \(" \+ str\.tostring\(math\.round\(strike\)\) \+ "\)"/);
   assert.match(pineTxt, /label\.new\(bar_index \+ off, y, txt/);
   assert.doesNotMatch(pineTxt, /#,##0\.00/);
   // Empates del mismo ETF, un solo texto con +. Los 42 originales no se mueven. El signo queda en in_61..in_64 y el 🔥 en in_65.
