@@ -10,6 +10,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.13] — 2026-12-01
+### Cambiado
+- **«Session Levels (High/Lows)» ya no pone el precio en la etiqueta.** Yesterday High, Yesterday Low, Overnight High y Overnight Low se leen solo con el nombre: «Overnight High», no «Overnight High 27166.50». La línea sigue en el mismo precio. El manifiesto de ese indicador pasa a la versión 2.
+### Notas
+- No cambia «Gex - Put/Call Walls» ni las órdenes.
+- En `motor/Granja-de-Cuentas-v2.html` solo cambia el texto de respaldo de la versión, `v0.13.13`.
+
 ## [0.13.12] — 2026-12-01
 ### Cambiado
 - **Las etiquetas de «Gex - Put/Call Walls» ya no muestran el precio de NQ.** Sigue el nombre, el `(+)` o `(−)`, el 🔥 y el ⚡, y el strike entre paréntesis: «NQ Call Wall + Top GEX (+) 🔥 (657)», «NQ Top GEX (+) (657)», «SPY Put Wall (735)». Call Wall, Put Wall, Top GEX, Zero Gamma, los niveles «2», QQQ y SPY usan la misma etiqueta. La línea y la zona se dibujan en el mismo precio de NQ.

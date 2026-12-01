@@ -410,6 +410,13 @@ assert.deepEqual(man.map(m => m.nombre), ['Profito Algoritmo', GEX_WALLS_NOMBRE,
 const sess = fs.readFileSync(new URL('./pine/' + man[2].archivo, import.meta.url), 'utf8');
 assert.match(sess, /indicator\("Session Levels \(High\/Lows\)"/);
 assert.doesNotMatch(sess, /indicator\("NQ Session Levels/);
+assert.equal(man.find(m => m.nombre === 'Session Levels (High/Lows)').version, '2');
+assert.match(sess, /label\.new\(bar_index \+ lblOff, y, txt,/);
+assert.doesNotMatch(sess, /str\.tostring\(y/);
+assert.doesNotMatch(sess, /format\.mintick/);
+for (const nombre of ['Yesterday High', 'Yesterday Low', 'Overnight High', 'Overnight Low']) {
+  assert.match(sess, new RegExp('"' + nombre + '"'));
+}
 const pine = fs.readFileSync(new URL('./pine/' + man[1].archivo, import.meta.url), 'utf8');
 assert.match(pine, /indicator\("Gex - Put\/Call Walls", shorttitle = "Gex - Put\/Call Walls"/);
 assert.match(pine, /"Live ratio", "Mode"/);

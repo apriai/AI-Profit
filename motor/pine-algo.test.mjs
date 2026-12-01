@@ -461,7 +461,7 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
   fs.writeFileSync(path.join(dirStuck, 'algo-tv.json'), JSON.stringify({ algos: {
     'Gex - Put/Call Walls': { estado: 'instalado', version: '3', visible: false, studyId: '8x0fCt' },
     'Profito Algoritmo': { estado: 'instalado', version: '2', visible: true, studyId: 'p1', montado: '2' },
-    'Session Levels (High/Lows)': { estado: 'instalado', version: '1', visible: true, studyId: 'sl1', montado: '1' },
+    'Session Levels (High/Lows)': { estado: 'instalado', version: '2', visible: true, studyId: 'sl1', montado: '2' },
   } }));
   const avisos = [];
   const codigos = [];
@@ -505,7 +505,7 @@ assert.equal(marcaFuente(fuenteGex), 'Show \u{1F525} when main levels share a st
   fs.writeFileSync(path.join(dirCorto, 'algo-tv.json'), JSON.stringify({ algos: {
     'Gex - Put/Call Walls': { estado: 'instalado', version: '8', visible: true, studyId: 'HMV2lN', montado: '8', scriptId: 'USER;000b3fea3e5642be837996603ab161c7' },
     'Profito Algoritmo': { estado: 'instalado', version: '2', visible: true, studyId: 'p1', montado: '2' },
-    'Session Levels (High/Lows)': { estado: 'instalado', version: '1', visible: true, studyId: 'sl1', montado: '1' },
+    'Session Levels (High/Lows)': { estado: 'instalado', version: '2', visible: true, studyId: 'sl1', montado: '2' },
   } }));
   const avisos = [];
   const g = crearAlgoTv({
