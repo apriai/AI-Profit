@@ -10,7 +10,7 @@ Documento de relevo para cualquier agente (Grok) que trabaje en este repositorio
 ## Lo que cambió
 | Versión | Qué cambió |
 |---|---|
-| 0.13.17 | Arreglo: los botones de contratos, Aceptar y Cancelar de Agregar/Promediar dejaban de responder tras el primer segundo (falló el armado de «Ver detalle» antes de conectarlos). Ahora se conectan primero y «Ver detalle» arma bien su caja. Prueba de clic real nueva. 0.13.16 es del PR #110. |
+| 0.13.17 | Arreglo: los botones de contratos, Aceptar y Cancelar de Agregar/Promediar dejaban de responder tras el primer segundo (falló el armado de «Ver detalle» antes de conectarlos). Ahora se conectan primero y «Ver detalle» arma bien su caja. Prueba de clic real nueva. Incluye el 0.13.16 (PR #110). |
 | 0.13.16 | «P&L sesión» de una eval comprada hoy = su P&L total (inicio en el saldo del plan, no en la primera lectura). Repara `sod.json` y la foto de sesión ya guardadas. La marca de la fuente del inicio no se arrastra al día siguiente. |
 | 0.13.15 | En el panel de evaluación, la meta dice cuánto falta («Te faltan $836 para pasar») o «Meta cumplida ✅», y el DD restante explica cuánto se puede perder antes de quemar la cuenta. Las estrategias propias se quitan con una × dentro del selector. Las de serie no. Si borra la elegida, queda Evaluación. El GEX baja QQQ y SPY de `cdn-api.cboe.com` (el host `cdn.cboe.com` redirige 307). El P&L de sesión de una eval nueva no se queda en la primera lectura tardía: se corrige con los trades netos del bróker. |
 | 0.13.14 | Etiquetas sin precio de NQ, también Zero Gamma («NQ Zero Gamma (730)»). Sin revisión nueva no se inserta `last`. Gex v12 y Session Levels v3 en el manifiesto. |
