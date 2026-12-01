@@ -103,6 +103,22 @@ try {
   assert.equal(await ev('getComputedStyle(document.getElementById("fatal")).display'), 'none', 'la página no mostró su pantalla de error');
   paso('el panel de la operación abierta aparece con la operación de ejemplo');
 
+  // La barra de Profito (corre hacia el SL y el TP) sale cuando el estado trae slPts, como un trade real.
+  // No basta con sl/tpPrice: __tlViz pide slPts > 0. La mascota no tiene boca.
+  assert.equal(await ev('!!document.querySelector("#prLive .rng")'), true, 'está la barra SL–TP');
+  assert.equal(await ev('!!document.querySelector("#prLive .rng .tlMas")'), true, 'Profito está en la barra');
+  assert.equal(await ev('!!document.querySelector("#prLive .rng .tlMas svg")'), true, 'Profito es el SVG de siempre');
+  assert.equal(await ev('!!document.querySelector("#prLive .rng .tlMas svg .ey") && !!document.querySelector("#prLive .rng .tlMas svg .e")'), true, 'tiene los ojos');
+  assert.equal(await ev('!document.querySelector("#prLive .rng .tlMas .mo, #prLive .rng .tlMas .mouth, #prLive .rng .tlMas [data-mouth]")'), true, 'Profito no tiene boca');
+  assert.equal((()=>{const src=fs.readFileSync(htmlPath,'utf8');return src.includes('window.__tlMascota=function')&&!/__tlMascota=function[\s\S]{0,2500}(mouth|boca)/i.test(src)})(), true, 'el dibujo de Profito no define una boca');
+  const barra = await ev('document.querySelector("#prLive .rng").textContent');
+  assert.match(barra, /SL/);
+  assert.match(barra, /20980/);
+  assert.match(barra, /TP/);
+  assert.match(barra, /21040/);
+  assert.match(barra, /Entrada 21000/);
+  paso('la barra de Profito (SL, entrada, TP y la mascota sin boca) aparece con el trade de ejemplo');
+
   // Clic de ratón real: calcula el centro, comprueba que NINGÚN otro elemento lo tapa y pulsa.
   async function clic(sel) {
     const p = await ev(`(()=>{const b=document.querySelector(${JSON.stringify(sel)});if(!b)return null;b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();const x=r.left+r.width/2,y=r.top+r.height/2;const t=document.elementFromPoint(x,y);return{x,y,tapa:t&&!(t===b||b.contains(t))?(t.tagName+"."+t.className):null,off:b.disabled||getComputedStyle(b).pointerEvents==="none"}})()`);
@@ -141,6 +157,7 @@ try {
     const antes = await ticks();
     await hasta(async () => (await ticks()) >= antes + 2, 15000, 'dos redibujos del panel');
     assert.deepEqual(await marcado(), [q], '+' + q + ' sigue marcado después de los redibujos');
+    assert.equal(await ev('!!document.querySelector("#prLive .rng .tlMas svg")'), true, 'Profito sigue en la barra después del redibujo con +' + q);
     hecho[q] = true;
   }
   paso('+1, +2, +5 y +10 cambian la selección y la mantienen tras los redibujos en vivo');

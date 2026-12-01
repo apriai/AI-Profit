@@ -13,19 +13,21 @@ const aqui = path.dirname(fileURLToPath(import.meta.url));
 const leer = (n) => fs.readFileSync(path.join(aqui, n), 'utf8');
 const dataUrl = (src) => 'data:text/javascript;base64,' + Buffer.from(src, 'utf8').toString('base64');
 
-// Servidor de mentira dentro de la página. Operación de ejemplo: 2 MNQ largos, entrada 21000.
+// Servidor de mentira dentro de la página. Operación de ejemplo: 2 MNQ largos, entrada 21000, SL 20980 (20 pts), TP 21040 (40 pts).
+// Manda slPts y tpPts como el estado real, que es lo que usa la barra de la mascota (__tlViz).
 // window.__demo deja ver lo que la página mandó (posts) y deja fijar el precio en las pruebas.
 export function mockScript(version) {
   return `(function(){
 var VERSION=${JSON.stringify(version)};
-var BASE={side:"long",symbol:"MNQ",qty:2,entry:21000,sl:20980,tpPrice:21040};
+var BASE={side:"long",symbol:"MNQ",qty:2,entry:21000,sl:20980,tpPrice:21040,slPts:20,tpPts:40};
 var trade,closed,fixed=null,n=0,posts=[],statusCalls=0;
 function reset(){trade=JSON.parse(JSON.stringify(BASE));closed=false;posts.length=0;n=0}
 reset();
 function price(){if(fixed!=null)return fixed;n++;return 20996+[0,.25,.5,.25,0,-.25,-.5,-.25][n%8]}
 function pnl(p){return Math.round((p-trade.entry)*trade.qty*2*100)/100}
 function status(){statusCalls++;var p=price();
- var base={side:trade.side,symbol:trade.symbol,qty:trade.qty,entry:trade.entry,sl:trade.sl,tpPrice:trade.tpPrice,price:p,pnl:pnl(p),
+ var slPts=Math.abs(trade.entry-trade.sl),tpPts=Math.abs(trade.tpPrice-trade.entry);
+ var base={side:trade.side,symbol:trade.symbol,qty:trade.qty,entry:trade.entry,sl:trade.sl,slPts:slPts,tpPrice:trade.tpPrice,tpPts:tpPts,tp:tpPts,price:p,pnl:pnl(p),
   startedAt:"2026-12-01T19:00:00.000Z",step:0,steps:[],log:["Operación de ejemplo"],latency:{},
   strategy:{name:"Ejemplo"},account:{name:"EJEMPLO-001"}};
  if(!closed){base.state="running";return base}
