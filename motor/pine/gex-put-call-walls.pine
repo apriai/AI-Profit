@@ -288,9 +288,10 @@ drawLine(line ln, float y, color c, int transp, string st, bool show) =>
         line.set_xy2(res, bar_index, y)
     res
 
-// "<name> <NQ price>  (<ETF strike>)". (+)/(−) is inside the name. The parentheses are the strike.
+// "<name> (<ETF strike>)". The line stays at y. The label does not print that NQ price.
+// (+)/(−), 🔥 and ⚡ are inside the name. The parentheses are the strike (Zero γ: the ETF level).
 drawLabel(label lb, float y, string name, float strike, color c, int off, bool show) =>
-    string txt = name + " " + str.tostring(y, "#,##0.00") + "  (" + str.tostring(strike) + ")"
+    string txt = name + " (" + str.tostring(strike) + ")"
     label res = lb
     if not show or na(y)
         label.delete(res)

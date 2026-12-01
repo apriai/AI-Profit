@@ -493,7 +493,7 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   assert.doesNotMatch(pineTxt, /\t/);
   // El manifiesto sube de versión: con la misma versión el instalador no reinstala el Pine (plan «nada»).
   const man2 = JSON.parse(fs.readFileSync(new URL('./pine/manifest.json', import.meta.url), 'utf8'));
-  assert.equal(man2.find(m => m.nombre === GEX_WALLS_NOMBRE).version, '10');
+  assert.equal(man2.find(m => m.nombre === GEX_WALLS_NOMBRE).version, '11');
   // El precio dibujado en Fixed no sigue el ratio vivo. La etiqueta sigue usando el strike del ETF.
   assert.match(pineTxt, /halfWidth\(qqqStep, useLive \? qR : qqqRatioIn\)/);
   assert.match(pineTxt, /halfWidth\(spyStep, useLive \? sR : spyRatioIn\)/);
@@ -503,6 +503,9 @@ assert.match(server, /expresionAplicar\(valores, \{ reparar: !!op\.reparar, stud
   assert.match(pineTxt, /drawLabel\(lbSCW,\s+ySCW,\s+nSCW,\s+spyCW,/);
   assert.match(pineTxt, /drawLabel\(lbQCW2, yQCW2, nQCW2, qqqCW2,/);
   assert.match(pineTxt, /drawLabel\(lbSPW2, ySPW2, nSPW2, spyPW2,/);
+  assert.match(pineTxt, /string txt = name \+ " \(" \+ str\.tostring\(strike\) \+ "\)"/);
+  assert.match(pineTxt, /label\.new\(bar_index \+ off, y, txt/);
+  assert.doesNotMatch(pineTxt, /#,##0\.00/);
   // Empates del mismo ETF, un solo texto con +. Los 42 originales no se mueven. El signo queda en in_61..in_64 y el 🔥 en in_65.
   assert.match(pineTxt, /sameLvl\(float etfA, float yA, float etfB, float yB\) =>\n\s+\(etfA > 0 and etfB > 0 and etfA == etfB\) or \(yA > 0 and yB > 0 and math\.abs\(yA - yB\) <= \(syminfo\.mintick > 0 \? syminfo\.mintick : 0\.25\)\)/);
   assert.match(pineTxt, /w2txt\(bool onCall, bool onPut\) =>\n\s+onCall and onPut \? " \+ Call \+ Put Wall 2" : onCall \? " \+ Call Wall 2" : onPut \? " \+ Put Wall 2" : ""/);
@@ -1639,11 +1642,6 @@ assert.match(textoUnido(canonSplit.unidos.find(u => u.etf === 'SPY' && u.strike 
 
 // La etiqueta replica las reglas del Pine con estos números. No se dibujó en TradingView.
 function signoTxtMuro(s) { return s > 0 ? ' (+)' : s < 0 ? ' (\u2212)' : ''; }
-function fmtNqMuro(v) {
-  const s = (Math.round(Number(v) * 4) / 4).toFixed(2);
-  const [e, d] = s.split('.');
-  return `${e.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${d}`;
-}
 function etiquetasMuro(p) {
   const pref = p.prefijo === 'SPY' ? 'SPY' : 'NQ';
   const m = (a, ya, b, yb) => mismoNivel(a, ya, b, yb);
@@ -1693,7 +1691,7 @@ function etiquetasMuro(p) {
   const linea = (show, y, name, strike, bolt) => {
     if (!show || !(y > 0)) return null;
     const nm = bolt ? `${name} \u26A1` : name;
-    return `${nm} ${fmtNqMuro(y)}  (${Number.isInteger(Number(strike)) ? String(strike) : String(strike)})`;
+    return `${nm} (${Number.isInteger(Number(strike)) ? String(strike) : String(strike)})`;
   };
   return {
     call: linea(yC > 0, yC, nCW, call, boltCW),
@@ -1706,25 +1704,26 @@ function etiquetasMuro(p) {
 }
 {
   const et = etiquetasMuro({ prefijo: 'NQ', call: 657, put: 640, top: 657, yCall: 27041.5, yPut: 26300, yTop: 27041.25, topSign: 1 });
-  assert.equal(et.call, 'NQ Call Wall + Top GEX (+) \u{1F525} 27,041.50  (657)');
+  assert.equal(et.call, 'NQ Call Wall + Top GEX (+) \u{1F525} (657)');
+  assert.equal(et.call.includes('27,041'), false);
   assert.equal(et.top, null, 'el Top no dibuja otra etiqueta');
   assert.equal(et.call.includes('\u26A1'), false, 'Call + Top no lleva rayo');
   assert.equal(et.put.includes('\u{1F525}'), false);
   const es = etiquetasMuro({ prefijo: 'SPY', call: 735, put: 700, top: 735, yCall: 26500.25, yPut: 25200, yTop: 26500, topSign: -1 });
-  assert.equal(es.call, 'SPY Call Wall + Top GEX (\u2212) \u{1F525} 26,500.25  (735)');
+  assert.equal(es.call, 'SPY Call Wall + Top GEX (\u2212) \u{1F525} (735)');
   assert.equal(es.top, null);
   const ambos = etiquetasMuro({
     prefijo: 'NQ', call: 657, put: 640, top: 657, call2: 657,
     yCall: 27041.5, yPut: 26300, yTop: 27041.25, yCall2: 27041.5, topSign: 1, flags: 1,
   });
-  assert.equal(ambos.call, 'NQ Call Wall + Top GEX (+) + Call Wall 2 \u{1F525} \u26A1 27,041.50  (657)');
+  assert.equal(ambos.call, 'NQ Call Wall + Top GEX (+) + Call Wall 2 \u{1F525} \u26A1 (657)');
   assert.equal(ambos.call2, null);
   const sobre = etiquetasMuro({
     prefijo: 'NQ', call: 657, put: 640, top: 650, top2: 657,
     yCall: 27041.5, yPut: 26300, yTop: 26700, yTop2: 27041.25,
     topSign: 1, top2Sign: -1, top2Pct: 85, flags: 32,
   });
-  assert.equal(sobre.call, 'NQ Call Wall + Top GEX 2 (\u2212) \u26A1 27,041.50  (657)');
+  assert.equal(sobre.call, 'NQ Call Wall + Top GEX 2 (\u2212) \u26A1 (657)');
   assert.equal(sobre.top2, null);
   assert.equal(sobre.call.includes('\u{1F525}'), false, 'un solo nivel principal no enciende el fuego');
   const solo2 = etiquetasMuro({
@@ -1737,7 +1736,7 @@ function etiquetasMuro(p) {
   const tres = etiquetasMuro({
     prefijo: 'SPY', call: 735, put: 735, top: 735, yCall: 26500.25, yPut: 26500, yTop: 26500.25, topSign: 1,
   });
-  assert.equal(tres.call, 'SPY Call + Put Wall + Top GEX (+) \u{1F525} 26,500.25  (735)');
+  assert.equal(tres.call, 'SPY Call + Put Wall + Top GEX (+) \u{1F525} (735)');
   assert.equal(tres.put, null);
   assert.equal(tres.top, null);
   const noConTop1 = etiquetasMuro({
@@ -1747,6 +1746,12 @@ function etiquetasMuro(p) {
   });
   assert.ok(noConTop1.top && noConTop1.top2, 'Top GEX 2 no se junta con Top GEX 1');
   assert.equal(noConTop1.top.includes('Top GEX 2'), false);
+  assert.equal(noConTop1.top, 'NQ Top GEX (+) (657)');
+  const putSolo = etiquetasMuro({
+    prefijo: 'SPY', call: 740, put: 735, top: 730, yCall: 27200, yPut: 26800, yTop: 26400, topSign: -1,
+  });
+  assert.equal(putSolo.put, 'SPY Put Wall (735)');
+  assert.equal(putSolo.put.includes('26,800'), false);
 }
 
 {
