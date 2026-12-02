@@ -174,7 +174,7 @@ assert.match(expr, /if\(vistos===0 && danado\(actual\)\)\{\s*if\(J\.reparar && t
 assert.doesNotMatch(expr, /setInputValues\(actual\)/);
 assert.match(expr, /setInputValues\(cambios\)/);
 
-// Motor: con el panel de operar abierto no baja ni aplica; corre al cerrarse.
+// Motor: con el panel abierto el corte se descarga a su hora. La aplicación espera, y al cerrarse no vuelve a bajar.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-walls-'));
 let reloj = Date.parse('2026-11-27T14:51:00Z');
 let panel = true;
@@ -187,39 +187,48 @@ const w = crearGexWalls({
   bajar: async (sym) => { bajadas++; return { json: sym === 'QQQ' ? json : zgJson, bytes: 10, ms: 7 }; },
   aplicar: async (v) => { aplicados.push(v); return { ok: true, cambio: true }; },
 });
-assert.equal((await w.correr()).saltado, 'panel');
-assert.equal(bajadas, 0);
+const pendiente945 = await w.correr();
+assert.equal(pendiente945.saltado, 'panel');
+assert.equal(pendiente945.descargado, true);
+assert.equal(bajadas, 2);
 assert.equal(aplicados.length, 0);
+assert.equal(w.estado().turno, '2026-11-27 09:45');
+assert.equal(w.estado().aplicado, false);
 panel = false;
 const uno = await w.correr();
 assert.equal(uno.ok, true);
-assert.equal(bajadas, 2);
+assert.equal(bajadas, 2, 'al cerrar el panel aplica el corte ya descargado');
 assert.equal(aplicados.length, 1);
 assert.equal(aplicados[0].qqqCall, 105);
 assert.equal(w.estado().turno, '2026-11-27 09:45');
+assert.equal(w.estado().aplicado, true);
 const log = fs.readFileSync(path.join(dir, 'gex.log'), 'utf8');
 assert.match(log, /walls 2026-11-27 09:45 descarga QQQ 7 ms · SPY 7 ms · cálculo \d+ ms \(zero γ \d+ ms\) · aplicar \d+ ms · total \d+ ms/);
 // Mismo turno: no vuelve a bajar.
 assert.equal((await w.correr()).nada, true);
 assert.equal(bajadas, 2);
-// 11:00 con un trade abierto: espera; al cerrarse corre.
+// 11:00 con un trade abierto: se descarga; al cerrarse se aplica sin otra descarga.
 reloj = Date.parse('2026-11-27T16:00:30Z');
 panel = true;
 assert.equal((await w.correr()).saltado, 'panel');
-assert.equal(bajadas, 2);
+assert.equal(bajadas, 4);
+assert.equal(aplicados.length, 1);
 panel = false;
 assert.equal((await w.correr()).ok, true);
 assert.equal(bajadas, 4);
+assert.equal(aplicados.length, 2);
 assert.equal(w.estado().turno, '2026-11-27 11:00');
-// 12:30 ET (media sesión, aún antes del vencimiento de la 1:00 PM) con el panel o un trade abierto: espera; al cerrarse corre una vez.
+// 12:30 ET (media sesión, aún antes del vencimiento de la 1:00 PM) con el panel o un trade abierto: se descarga; al cerrarse se aplica una vez.
 reloj = Date.parse('2026-11-27T17:30:00Z');
 panel = true;
 assert.equal((await w.correr()).saltado, 'panel');
-assert.equal(bajadas, 4);
+assert.equal(bajadas, 6);
+assert.equal(aplicados.length, 2);
 panel = false;
 const tarde = await w.correr();
 assert.equal(tarde.ok, true, JSON.stringify(tarde));
 assert.equal(bajadas, 6);
+assert.equal(aplicados.length, 3);
 assert.equal(w.estado().turno, '2026-11-27 12:30');
 assert.equal((await w.correr()).nada, true);
 // Feriado sin niveles guardados: se calculan los del vencimiento más próximo y se guardan.
@@ -2122,25 +2131,34 @@ function velasFijas(ahora, n, nq, etf) {
     aplicar: async () => ({ ok: true, cambio: true }),
   });
   for (let i = 0; i < 4; i++) assert.equal((await g.correr()).saltado, 'panel');
-  assert.equal(bajos, 0);
+  assert.equal(bajos, 2, 'la primera vuelta descarga; las siguientes no repiten');
   const lee = () => fs.readFileSync(path.join(dirL, 'gex.log'), 'utf8');
-  assert.equal(lee().trim().split('\n').filter(l => l.includes('panel o trade abierto')).length, 1);
-  assert.match(lee(), /walls 2026-12-02 10:00 saltado: panel o trade abierto/);
+  const pendientes = () => lee().trim().split('\n').filter(l => l.includes('aplicación pendiente: panel o trade abierto'));
+  assert.equal(pendientes().length, 1);
+  assert.match(pendientes()[0], /walls 2026-12-02 10:00/);
+  assert.match(pendientes()[0], /corte 10:00 corrido 10:00:05 retraso 5 s/);
+  assert.match(pendientes()[0], /aplicar —/);
   panel = false;
   reloj = Date.parse('2026-12-02T15:03:58.000Z');
+  const bajosAlAplicar = bajos;
   const hecho = await g.correr();
   assert.equal(hecho.ok, true, JSON.stringify(hecho));
-  assert.match(lee(), /corte 10:00 corrido 10:03:58 retraso 238 s/);
+  assert.equal(bajos, bajosAlAplicar, 'aplicar no vuelve a descargar');
+  assert.match(lee(), /corte 10:00 corrido 10:00:05 retraso 5 s/);
+  assert.match(lee(), /aplicado 10:03:58 retraso 238 s · panel o trade abierto/);
   assert.match(lee(), /CBOE QQQ precio 2026-12-02T10:03:00 publicado 2026-12-02 15:03:50/);
   assert.match(lee(), /CBOE SPY precio 2026-12-02T10:03:00 publicado 2026-12-02 15:03:50/);
-  assert.equal(lee().trim().split('\n').filter(l => l.includes('panel o trade abierto')).length, 1);
+  assert.equal(pendientes().length, 1, 'la aplicación no repite la línea de la descarga');
+  assert.equal(lee().trim().split('\n').filter(l => l.includes('aplicado 10:03:58')).length, 1);
   panel = true;
   reloj = Date.parse('2026-12-02T15:30:10.000Z');
   assert.equal((await g.correr()).saltado, 'panel');
   assert.equal((await g.correr()).saltado, 'panel');
-  const paneles = lee().trim().split('\n').filter(l => l.includes('panel o trade abierto'));
+  assert.equal(bajos, bajosAlAplicar + 2);
+  const paneles = pendientes();
   assert.equal(paneles.length, 2);
-  assert.match(paneles[1], /walls 2026-12-02 10:30 saltado: panel o trade abierto/);
+  assert.match(paneles[1], /walls 2026-12-02 10:30/);
+  assert.match(paneles[1], /corte 10:30 corrido 10:30:10 retraso 10 s/);
 
   const dirC = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-log-cboe-'));
   let relojC = Date.parse('2026-12-02T14:50:00.000Z');
@@ -2229,6 +2247,82 @@ function velasFijas(ahora, n, nq, etf) {
   assert.equal(otra.cambio, false);
   assert.equal(cambios, 2);
   assert.equal(fs.readFileSync(path.join(dirR, 'gex.log'), 'utf8').trim().split('\n').length, antes, 'reaplicar sin cambio no repite la línea');
+}
+
+// Panel abierto: la descarga del corte es en su minuto. La aplicación espera y, al cerrarse, no vuelve a bajar.
+// Si llega otro corte mientras tanto, se descarga ese y se aplica el más reciente.
+{
+  const dirP = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-panel-descarga-'));
+  let reloj = Date.parse('2026-12-02T15:00:00.000Z'); // 10:00:00 ET
+  let panel = true;
+  let bajos = 0;
+  const aplicados = [];
+  const marca = { precio: '2026-12-02T10:00:00', publicado: '2026-12-02 15:00:02' };
+  const g = crearGexWalls({
+    dir: dirP,
+    ahora: () => reloj,
+    bloqueado: () => panel,
+    bajar: async (sym) => {
+      bajos++;
+      const call = reloj >= Date.parse('2026-12-02T15:30:00.000Z') ? 660 : 650;
+      const json = sym === 'QQQ'
+        ? cadenaDia('QQQ', '261202', 620, call, call - 10, marca)
+        : cadenaDia('SPY', '261202', 500, 505, 490, marca);
+      return { json, bytes: 20, ms: 3 };
+    },
+    aplicar: async (v) => { aplicados.push(v.qqqCall); return { ok: true, cambio: true }; },
+  });
+  const primero = await g.correr();
+  assert.equal(primero.saltado, 'panel');
+  assert.equal(primero.descargado, true);
+  assert.equal(bajos, 2, 'descarga QQQ y SPY en el minuto exacto del corte');
+  assert.equal(aplicados.length, 0, 'con el panel abierto no escribe en el gráfico');
+  assert.equal(g.estado().turno, '2026-12-02 10:00');
+  assert.equal(g.estado().aplicado, false);
+  const lee = () => fs.readFileSync(path.join(dirP, 'gex.log'), 'utf8');
+  const lineas = () => lee().trim().split('\n');
+  const nDescarga = lineas().length;
+  for (let i = 0; i < 3; i++) {
+    reloj += 15000;
+    assert.equal((await g.correr()).saltado, 'panel');
+  }
+  assert.equal(bajos, 2, 'las vueltas de 15 s no vuelven a descargar el mismo corte');
+  assert.equal(aplicados.length, 0);
+  assert.equal(lineas().length, nDescarga, 'el aviso del panel no se repite');
+  assert.equal(lineas().filter(l => l.includes('aplicación pendiente: panel o trade abierto')).length, 1);
+  assert.match(lee(), /corte 10:00 corrido 10:00:00 retraso 0 s/);
+
+  panel = false;
+  reloj = Date.parse('2026-12-02T15:04:10.000Z'); // 10:04:10 ET
+  const rAplica = await g.correr();
+  assert.equal(rAplica.ok, true, JSON.stringify(rAplica));
+  assert.equal(bajos, 2, 'al cerrar el panel aplica sin descargar otra vez');
+  assert.deepEqual(aplicados, [650]);
+  assert.equal(g.estado().aplicado, true);
+  assert.match(lee(), /aplicado 10:04:10 retraso 250 s · panel o trade abierto/);
+  assert.equal(lineas().filter(l => l.includes('aplicado 10:04:10')).length, 1);
+  assert.equal(lineas().filter(l => l.includes('aplicación pendiente')).length, 1);
+  const nAplicado = lineas().length;
+  assert.equal((await g.correr()).nada, true);
+  assert.equal(lineas().length, nAplicado, 'ya aplicado: no duplica la línea');
+
+  panel = true;
+  reloj = Date.parse('2026-12-02T15:30:00.000Z'); // 10:30:00 ET, otro corte con el panel abierto
+  assert.equal((await g.correr()).descargado, true);
+  assert.equal(bajos, 4);
+  assert.deepEqual(aplicados, [650], 'el corte de las 10:30 todavía no se escribe');
+  reloj = Date.parse('2026-12-02T15:45:00.000Z'); // 10:45 ET, el panel sigue abierto: no es un corte nuevo
+  assert.equal((await g.correr()).saltado, 'panel');
+  assert.equal(bajos, 4);
+  panel = false;
+  reloj = Date.parse('2026-12-02T15:46:20.000Z'); // 10:46:20 ET
+  assert.equal((await g.correr()).ok, true);
+  assert.equal(bajos, 4, 'se aplica el corte de las 10:30, que es el más reciente, sin bajar de nuevo');
+  assert.deepEqual(aplicados, [650, 660]);
+  assert.match(lee(), /walls 2026-12-02 10:30/);
+  assert.match(lee(), /aplicado 10:46:20 retraso 980 s · panel o trade abierto/);
+  assert.equal(lineas().filter(l => l.includes('aplicación pendiente')).length, 2, 'una línea de descarga por corte');
+  assert.equal(lineas().filter(l => l.includes('aplicado 10:46:20')).length, 1);
 }
 
 console.log('gex-walls ok');

@@ -496,7 +496,7 @@ try {
 } catch (e) { console.log('algo: no arrancó; el motor sigue.', e && e.message); }
 // «Gex - Put/Call Walls»: calcula los niveles 0DTE a las horas de gex-walls.mjs (09:25 y 09:45 en la apertura),
 // los pasa a un precio fijo de NQ y los escribe en el estudio. Hasta el corte siguiente no se mueven con la vela.
-// Con el panel de operar o un trade abierto no calcula ni aplica; lo pendiente corre al cerrarse.
+// Con el panel de operar o un trade abierto el corte igual se descarga a su hora. Escribirlo en el gráfico espera; al cerrarse se aplica lo ya descargado.
 try {
   gexWalls = crearGexWalls({
     dir: DIR,

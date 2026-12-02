@@ -11,7 +11,8 @@
 // hasta VENTANA_VIVO_MS atrás, ni entre el spot atrasado de CBOE (`current_price`, ~15 min; el `timestamp` del JSON
 // es la hora de publicación, no la del precio). Hasta el corte siguiente las líneas no se mueven con la vela.
 // No envía órdenes.
-// Con el panel de operar abierto o un trade abierto no se calcula ni se aplica: queda pendiente y corre al cerrarse.
+// Con el panel de operar abierto o un trade abierto el corte igual se descarga y se calcula a su hora: queda guardado.
+// Lo que espera es escribirlo en el gráfico. Al cerrarse se aplica ese corte, sin volver a bajar; si llegó otro, se aplica el más reciente.
 // Si el ojo está apagado no se baja ni se calcula. Al prenderlo se muestran antes los últimos niveles guardados y luego se calcula uno nuevo.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1178,6 +1179,7 @@ export function crearGexWalls(opts = {}) {
   let signoAgotado = false; // un guardado sin signo ya se intentó y no había contratos: no se repite cada 15 s
   let falloCausa = '';
   let falloMsg = '';
+  let aplicacionPendiente = false; // el corte ya se descargó; falta escribirlo porque el panel o un trade estaba abierto
   const causasAvisadas = new Set();
   let ultimaLinea = '';
 
@@ -1338,16 +1340,19 @@ export function crearGexWalls(opts = {}) {
       const toca = forzar || quiereSigno || (turno ? turno !== hecho : (arranque && (diaDeMercado(t) || !ultimo)));
       const verificar = !forzar && ultimo && aplicadoFirma === firma(ultimo) && t - verificado >= (opts.verificarMs || 2 * 60 * 1000);
       if (!toca && !verificar && (!ultimo || aplicadoFirma === firma(ultimo))) return { nada: true };
-      const saltarPanel = () => {
+      const saltarPanel = (linea) => {
         estadoTxt = 'pendiente. Espera a que cierres el panel de operar o el trade.';
-        anotarCausa(turno, 'panel', `${iso} walls ${turno || 'sin turno'} saltado: panel o trade abierto`);
+        anotarCausa(turno, 'panel', linea || `${iso} walls ${turno || 'sin turno'} saltado: panel o trade abierto`);
       };
-      // Al prender el ojo: se muestran ya los últimos niveles, aunque el panel o un trade esté abierto.
+      // Al prender el ojo: se muestran ya los últimos niveles. Si el panel o un trade está abierto, el recálculo fresco espera.
       if (forzar && ultimo) {
         const previo = await escribir('al prender · ultimo guardado');
         if (bloqueado()) { saltarPanel(); return { saltado: 'panel', mostrado: true, linea: previo.linea }; }
       }
-      if (bloqueado()) { saltarPanel(); return { saltado: 'panel' }; }
+      // Un corte programado se descarga y se calcula en esta vuelta aunque el panel esté abierto.
+      // Si ese corte ya se calculó, aquí solo se espera para escribirlo en el gráfico.
+      const corteNuevo = !!(turno && turno !== hecho);
+      if (bloqueado() && !corteNuevo) { saltarPanel(); return { saltado: 'panel' }; }
       if (toca) {
         if (t < falloHasta) {
           const porque = falloCausa === 'ratio' ? 'fallo de cotización' : 'fallo de CBOE';
@@ -1355,7 +1360,8 @@ export function crearGexWalls(opts = {}) {
           return { espera: true };
         }
         // Antes de bajar, si el estudio aún no tiene lo guardado, se pone para que no se vea vacío mientras calcula.
-        if (ultimo && aplicadoFirma !== firma(ultimo)) await escribir('ultimo guardado');
+        // Si el panel dejó un corte sin escribir, no se aplica ese: el que se calcula ahora es el más reciente.
+        if (!bloqueado() && !aplicacionPendiente && ultimo && aplicadoFirma !== firma(ultimo)) await escribir('ultimo guardado');
         const r = await calcular(turno || 'arranque', { reserva: !ultimo, vencido: quiereSigno });
         if (r.error) { marcarFallo(turno, 'cboe', r.error, r.linea); return r; }
         anotarTop5(opts.dir, r);
@@ -1380,10 +1386,31 @@ export function crearGexWalls(opts = {}) {
         guardar(opts.dir, ultimo);
         forzarCalculo = false;
       }
-      if (bloqueado()) { saltarPanel(); return { saltado: 'panel' }; }
+      if (bloqueado()) {
+        aplicacionPendiente = true;
+        const linea = toca && ultimo ? lineaWalls({
+          ...ultimo,
+          aplicarMs: null,
+          totalMs: ultimo.t0 ? ahora() - ultimo.t0 : null,
+          nota: [ultimo.nota, 'descargado', 'aplicación pendiente: panel o trade abierto'].filter(Boolean).join(' · '),
+        }) : undefined;
+        saltarPanel(linea);
+        return { saltado: 'panel', descargado: !!(toca && ultimo) };
+      }
       // Si aplicar falló, no se vuelve a escribir en el estudio en cada vuelta de 15 s: se espera (por defecto 2 min).
       if (!toca && !forzar && t < aplicarFalloHasta) return { espera: true };
-      const out = await escribir(toca ? (ultimo.nota || '') : 'reaplicado', { totalMs: toca && ultimo.t0 ? ahora() - ultimo.t0 : undefined });
+      const notaAplicar = (() => {
+        if (toca) { aplicacionPendiente = false; return ultimo.nota || ''; }
+        if (!aplicacionPendiente || !ultimo) return 'reaplicado';
+        aplicacionPendiente = false;
+        const tNow = ahora();
+        const slot = instanteTurno(ultimo.turno);
+        const base = slot > 0 ? slot : Date.parse(ultimo.at || '');
+        const retraso = Number.isFinite(base) ? Math.max(0, Math.round((tNow - base) / 1000)) : 0;
+        const extra = `aplicado ${relojET(tNow)} retraso ${retraso} s · panel o trade abierto`;
+        return ultimo.nota ? `${ultimo.nota} · ${extra}` : extra;
+      })();
+      const out = await escribir(notaAplicar, { totalMs: toca && ultimo.t0 ? ahora() - ultimo.t0 : undefined });
       if (out.ok) return { ok: true, cambio: out.cambio, linea: out.linea };
       return { error: (out.res && out.res.motivo) || 'error', linea: out.linea };
     } finally { ocupado = false; }
