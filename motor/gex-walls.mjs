@@ -7,9 +7,11 @@
 // La granja calcula de 8:00 a 16:00 ET (HORAS_ET; más una vez al arrancar). El corte de las 09:30 va a las 09:25
 // y se añade uno a las 09:45. En cada corte lee una vez el precio del gráfico (NQ o MNQ) y pasa los strikes a un
 // precio fijo de NQ («Fixed NQ levels»). El ratio NQ/QQQ y NQ/SPY es la mediana de las últimas 3 velas de 1 minuto
-// ya cerradas en las que NQ y el ETF caen en el mismo minuto. No parte el NQ vivo entre un QQQ o SPY que puede ir
-// hasta VENTANA_VIVO_MS atrás, ni entre el spot atrasado de CBOE (`current_price`, ~15 min; el `timestamp` del JSON
-// es la hora de publicación, no la del precio). Hasta el corte siguiente las líneas no se mueven con la vela.
+// ya cerradas del NQ del gráfico (las mismas filas que lee la granja), alineadas con el ETF en el mismo minuto.
+// Si el gráfico no está (TradingView cerrado o sin velas de 1 min), el NQ sale de Yahoo NQ=F y queda anotado.
+// No parte el NQ vivo entre un QQQ o SPY que puede ir hasta VENTANA_VIVO_MS atrás, ni entre el spot atrasado de
+// CBOE (`current_price`, ~15 min; el `timestamp` del JSON es la hora de publicación, no la del precio). Hasta el
+// corte siguiente las líneas no se mueven con la vela.
 // No envía órdenes.
 // Con el panel de operar abierto o un trade abierto no se escribe en el gráfico, ni al prender el ojo.
 // La descarga del corte y el recálculo del ojo sí corren a su hora y quedan guardados. Al cerrarse se aplica eso, sin volver a bajar.
@@ -52,9 +54,9 @@ export const URLS = {
   QQQ: 'https://cdn-api.cboe.com/api/global/delayed_quotes/options/QQQ.json',
   SPY: 'https://cdn-api.cboe.com/api/global/delayed_quotes/options/SPY.json',
 };
-// Cotización sincronizada, sin clave. El ratio es la mediana de velas de 1 minuto ya cerradas (NQ=F y el ETF
-// en el mismo minuto). QQQ y SPY «en vivo» pueden ir hasta VENTANA_VIVO_MS atrás y NQ=F en Yahoo va ~10 min
-// atrás: no se empareja ese precio suelto con el NQ del gráfico.
+// Cotización sincronizada, sin clave. El NQ del ratio sale de las velas de 1 minuto del gráfico. Yahoo NQ=F
+// (va ~10 min atrás) solo respalda si el gráfico no está. QQQ y SPY siguen en Yahoo, en el mismo minuto.
+// Un precio suelto «en vivo» puede ir hasta VENTANA_VIVO_MS atrás: no se parte el NQ del gráfico con ese precio.
 export const URLS_COTIZ = {
   NQ: 'https://query1.finance.yahoo.com/v8/finance/chart/NQ%3DF?interval=1m&range=1d&includePrePost=true',
   QQQ: 'https://query1.finance.yahoo.com/v8/finance/chart/QQQ?interval=1m&range=1d&includePrePost=true',
@@ -665,36 +667,80 @@ function ladoDeVelas(pares, fuente, aviso) {
     aviso: aviso || '',
   };
 }
+function esMarcoUnMinuto(barras) {
+  const mins = [];
+  for (const b of barras || []) {
+    if (!(b && b.timeMs > 0)) continue;
+    const min = Math.floor(b.timeMs / 60000) * 60000;
+    if (!mins.includes(min)) mins.push(min);
+  }
+  mins.sort((a, b) => a - b);
+  if (mins.length < 2) return true;
+  let minD = Infinity;
+  for (let i = 1; i < mins.length; i++) minD = Math.min(minD, mins[i] - mins[i - 1]);
+  return minD <= 2 * 60 * 1000;
+}
+function cerradasNq(barras, ahora) {
+  const t = Number(ahora);
+  const minutoActual = Number.isFinite(t) ? Math.floor(t / 60000) * 60000 : Infinity;
+  const out = [];
+  for (const b of barras || []) {
+    if (!(b && b.precio > 0) || !(b.timeMs > 0)) continue;
+    if (Math.floor(b.timeMs / 60000) * 60000 >= minutoActual) continue;
+    out.push({ timeMs: b.timeMs, precio: b.precio });
+  }
+  return out;
+}
+// El NQ del ratio son las velas de 1 min ya cerradas del gráfico. Yahoo NQ=F solo si el chart no sirve,
+// y el aviso dice por qué. Sin `chart` (una lectura vieja que solo trae el precio) se queda Yahoo, en silencio.
+export function barrasNqDelCorte({ chart, yahooNq, ahora } = {}) {
+  const yahoo = (yahooNq && yahooNq.barras) || [];
+  const yahooDe = (causa) => ({ barras: yahoo, origen: 'yahoo', aviso: `NQ Yahoo (${causa})` });
+  if (!chart) return { barras: yahoo, origen: 'yahoo', aviso: '' };
+  if (chart.ok === false) return yahooDe(chart.motivo || 'sin datos del gráfico');
+  if (!Array.isArray(chart.barras)) return { barras: yahoo, origen: 'yahoo', aviso: '' };
+  const res = String(chart.resolucion || '');
+  if (res && res !== '1') return yahooDe(`el gráfico está en ${res}, no en 1 minuto`);
+  const barras = chart.barras.filter(b => b && b.precio > 0 && b.timeMs > 0);
+  if (!barras.length) return yahooDe('el gráfico no trae velas');
+  if (!res && !esMarcoUnMinuto(barras)) return yahooDe('el gráfico no está en 1 minuto');
+  const cerradas = cerradasNq(barras, ahora);
+  if (!cerradas.length) return yahooDe('el gráfico no trae velas de 1 minuto cerradas');
+  return { barras: cerradas, origen: 'chart', aviso: 'NQ gráfico' };
+}
 // Un lado (QQQ o SPY). Nunca devuelve el NQ vivo partido por un ETF suelto, aunque ese ETF
 // tenga menos de VENTANA_VIVO_MS. El 2 dic 2026 ese par movió los muros entre PCs.
-// 1) Mediana de las últimas 3 velas de 1 min cerradas y alineadas.
+// 1) Mediana de las últimas 3 velas de 1 min cerradas y alineadas (NQ del gráfico, o Yahoo si faltó).
 // 2) Si hay menos de 3 pero al menos una, la mediana de esas (queda anotado).
-// 3) Spot de CBOE + vela de NQ=F en el minuto de last_trade_time.
+// 3) Spot de CBOE + vela de NQ del mismo origen, en el minuto de last_trade_time.
 // 4) El ratio anterior, si no hay velas.
-export function resolverLado({ nqVivo, ahora, yahooNq, yahooEtf, cboeSpot, cboeTimeMs, ratioPrevio, ventanaMs = VENTANA_VIVO_MS, topeMs = TOPE_ATRASO_MS } = {}) {
+export function resolverLado({ nqVivo, ahora, yahooNq, yahooEtf, barrasNq, avisoNq, cboeSpot, cboeTimeMs, ratioPrevio, ventanaMs = VENTANA_VIVO_MS, topeMs = TOPE_ATRASO_MS } = {}) {
   const t = Number(ahora);
   const etf = yahooEtf || null;
   const vivoDisponible = !!(nqVivo > 0 && etf && etf.precio > 0 && etf.timeMs > 0 && Number.isFinite(t) && Math.abs(etf.timeMs - t) <= ventanaMs);
-  const pares = velasAlineadas(yahooNq && yahooNq.barras, etf && etf.barras, t, topeMs);
-  if (pares.length >= VELAS_RATIO_MIN) return ladoDeVelas(pares, 'mediana', '');
+  const barras = Array.isArray(barrasNq) ? barrasNq : (yahooNq && yahooNq.barras);
+  const pares = velasAlineadas(barras, etf && etf.barras, t, topeMs);
+  const avisoN = avisoNq || '';
+  const unir = (resto) => [avisoN, resto].filter(Boolean).join('; ');
+  if (pares.length >= VELAS_RATIO_MIN) return ladoDeVelas(pares, 'mediana', avisoN);
   const avisoPocas = `pocas velas alineadas (${pares.length} de ${VELAS_RATIO_MIN})${vivoDisponible ? '; no uso el precio vivo' : ''}`;
-  if (pares.length >= 1) return ladoDeVelas(pares, 'pocas', avisoPocas);
+  if (pares.length >= 1) return ladoDeVelas(pares, 'pocas', unir(avisoPocas));
   if (cboeSpot > 0 && cboeTimeMs > 0 && Number.isFinite(t) && t - cboeTimeMs <= topeMs && cboeTimeMs - t <= 60000) {
     const min = Math.floor(cboeTimeMs / 60000) * 60000;
     let barra = null;
-    for (const b of (yahooNq && yahooNq.barras) || []) {
+    for (const b of barras || []) {
       if (!(b && b.precio > 0) || !(b.timeMs > 0)) continue;
       if (Math.floor(b.timeMs / 60000) * 60000 !== min) continue;
       if (!barra || b.timeMs >= barra.timeMs) barra = b;
     }
     if (barra && Math.abs(barra.timeMs - cboeTimeMs) <= 60000) {
       const lado = ladoOk('cboe+nq', barra.precio, barra.timeMs, cboeSpot, cboeTimeMs);
-      lado.aviso = avisoPocas;
+      lado.aviso = unir(avisoPocas);
       return lado;
     }
   }
-  if (ratioPrevio > 0) return { ok: true, fuente: 'anterior', ratio: ratioPrevio, nq: null, nqMs: null, etf: null, etfMs: null, aviso: avisoPocas };
-  return { ok: false, fuente: 'ninguna', ratio: null, nq: null, nqMs: null, etf: null, etfMs: null, aviso: avisoPocas };
+  if (ratioPrevio > 0) return { ok: true, fuente: 'anterior', ratio: ratioPrevio, nq: null, nqMs: null, etf: null, etfMs: null, aviso: unir(avisoPocas) };
+  return { ok: false, fuente: 'ninguna', ratio: null, nq: null, nqMs: null, etf: null, etfMs: null, aviso: unir(avisoPocas) };
 }
 
 export function aNqRatio(nivel, ratio) {
@@ -1007,20 +1053,44 @@ export function expresionAplicar(valores, { nombre = GEX_WALLS_NOMBRE, studyId =
   })()`;
 }
 
-// Precio del gráfico activo, una vez por corte. El futuro ya cotiza en pre-market (antes de las 9:30).
+// Precio y velas del gráfico activo, una lectura por corte. El futuro ya cotiza en pre-market (antes de las 9:30).
 // Solo NQ o MNQ: el precio es el mismo. Otro símbolo no se usa, para no clavar los muros en un mercado distinto.
+// Las velas son las mismas filas de 1 min que ya lee la granja (tiempo en value[0], cierre en value[4]).
 export function expresionPrecioNq() {
   return `(function(){
     try{
       var api=window.TradingViewApi; if(!api||!api._activeChartWidgetWV) return {ok:false,motivo:'sin-tv'};
-      var ms=api._activeChartWidgetWV.value()._chartWidget.model().mainSeries();
+      var w=api._activeChartWidgetWV.value()._chartWidget;
+      var ms=w.model().mainSeries();
       var sym=''; try{ sym=String(ms.symbol()||''); }catch(e){}
       var fr=''; try{ var si=ms.symbolInfo&&ms.symbolInfo(); fr=si&&si.front_contract?String(si.front_contract):''; }catch(e2){}
       var nombre=(fr||sym).toUpperCase().replace(/^.*:/,'');
       if(!/^M?NQ/.test(nombre)) return {ok:false,motivo:'el gráfico no es NQ',symbol:sym,front:fr};
-      var px=NaN; try{ px=+ms.bars().last().value[4]; }catch(e3){}
-      if(!(px>0)) return {ok:false,motivo:'sin precio',symbol:sym,front:fr};
-      return {ok:true,price:px,symbol:sym,front:fr};
+      var res='';
+      try{ var ac=api.activeChart&&api.activeChart(); if(ac&&typeof ac.resolution==='function') res=String(ac.resolution()||''); }catch(eR){}
+      var bars=null; try{ bars=ms.bars&&ms.bars(); }catch(eB){}
+      var raw=[];
+      try{
+        if(bars&&bars._items&&bars._items.length){
+          var a=bars._items, i0=Math.max(0, a.length-12);
+          for(var i=i0;i<a.length;i++) if(a[i]) raw.push(a[i]);
+        } else if(bars&&typeof bars.last==='function'){
+          var last=bars.last(); if(last) raw.push(last);
+        }
+      }catch(eI){}
+      var px=NaN; try{ px=+bars.last().value[4]; }catch(e3){}
+      var barras=[];
+      for(var j=0;j<raw.length;j++){
+        var v=raw[j].value!=null?raw[j].value:raw[j];
+        if(!v) continue;
+        var t=+v[0], c=+v[4];
+        if(!(c>0)||!(t>1e8)) continue;
+        if(t<1e12) t=Math.round(t*1000);
+        barras.push({timeMs:t, precio:c});
+      }
+      if(!(px>0)&&barras.length) px=barras[barras.length-1].precio;
+      if(!(px>0)) return {ok:false,motivo:'sin precio',symbol:sym,front:fr,resolucion:res,barras:barras};
+      return {ok:true,price:px,symbol:sym,front:fr,resolucion:res,barras:barras};
     }catch(e){ return {ok:false,motivo:String(e&&e.message||e)}; }
   })()`;
 }
@@ -1278,28 +1348,42 @@ export function crearGexWalls(opts = {}) {
     return { res, aplicarMs, linea, cambio, ok: !!(res && res.ok) };
   }
 
-  // Una lectura de NQ por corte. El ratio es la mediana de velas alineadas (también al prender el ojo).
+  // Una lectura de NQ por corte. Las 3 velas salen del gráfico; Yahoo NQ=F solo si el chart no está.
   // Si no hay velas ni un ratio anterior, no se marca el turno: no se parte el NQ vivo entre un ETF atrasado.
   async function fijarNq(r) {
     if (!opts.precioNq) return { ok: true };
     if (!(r.qqq && r.qqq.contratos) && !(r.spy && r.spy.contratos)) return { ok: true };
-    let lee;
+    let lee = null;
+    let chartError = '';
     try { lee = await opts.precioNq(); }
-    catch (e) { return { ok: false, motivo: `precio NQ: ${e && e.message || e}` }; }
+    catch (e) { chartError = String(e && e.message || e); lee = { ok: false, motivo: chartError }; }
+    if (lee && lee.ok === false && /no es NQ/.test(String(lee.motivo || ''))) {
+      return { ok: false, motivo: `precio NQ: ${lee.motivo}` };
+    }
     const px = typeof lee === 'number' ? lee : (lee && lee.ok !== false ? Number(lee.price) : NaN);
-    if (!(px > 0)) return { ok: false, motivo: `precio NQ: ${(lee && lee.motivo) || 'sin precio'}` };
     const t = ahora();
     let cotiz = null;
     let cotizError = '';
     try { cotiz = await (opts.cotizar || bajarCotizacion)(); }
     catch (e) { cotizError = String(e && e.message || e); }
+    const chart = chartError
+      ? { ok: false, motivo: chartError }
+      : (lee && lee.ok === false)
+        ? lee
+        : (lee && Array.isArray(lee.barras) ? lee : null);
+    const elegido = barrasNqDelCorte({ chart, yahooNq: cotiz && cotiz.nq, ahora: t });
+    if (!(px > 0) && !(elegido.barras && elegido.barras.length)) {
+      return { ok: false, motivo: `precio NQ: ${(lee && lee.motivo) || chartError || 'sin precio'}` };
+    }
     const previos = ultimo && ultimo.valores;
     const qqq = resolverLado({
       nqVivo: px, ahora: t, yahooNq: cotiz && cotiz.nq, yahooEtf: cotiz && cotiz.qqq,
+      barrasNq: elegido.barras, avisoNq: elegido.aviso,
       cboeSpot: r.qqq && r.qqq.spot, cboeTimeMs: r.qqq && r.qqq.cboeMs, ratioPrevio: ratioPrevio.qqq,
     });
     const spy = resolverLado({
       nqVivo: px, ahora: t, yahooNq: cotiz && cotiz.nq, yahooEtf: cotiz && cotiz.spy,
+      barrasNq: elegido.barras, avisoNq: elegido.aviso,
       cboeSpot: r.spy && r.spy.spot, cboeTimeMs: r.spy && r.spy.cboeMs, ratioPrevio: ratioPrevio.spy,
     });
     r.ratio = { qqq, spy, error: cotizError };
@@ -1314,7 +1398,7 @@ export function crearGexWalls(opts = {}) {
     r.unidos = informe.unidos || [];
     if (qqq.ok && qqq.fuente !== 'anterior') ratioPrevio.qqq = qqq.ratio;
     if (spy.ok && spy.fuente !== 'anterior') ratioPrevio.spy = spy.ratio;
-    r.nq = px;
+    if (px > 0) r.nq = px;
     return { ok: true };
   }
 

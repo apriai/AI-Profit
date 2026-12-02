@@ -10,7 +10,7 @@ import {
   proximoVencimiento, R, horasEntre, horasParedes, HORARIO, CORTE_APERTURA, CORTES_EXTRA, INPUTS, INPUTS_BASE, INPUTS_NQ, preciosNqFijos,
   UMBRAL_TOP2, BIT_TOP2, evaluarTop2, textoTop5, registroTop5,
   horaPrecioCboe, cotizacionDeYahoo, resolverLado, aplicarLados, bajarCotizacion, textoRatio, VENTANA_VIVO_MS,
-  VELAS_RATIO_MIN, VELAS_RATIO_MAX, mediana, velasAlineadas,
+  VELAS_RATIO_MIN, VELAS_RATIO_MAX, mediana, velasAlineadas, barrasNqDelCorte,
   TICK_NQ, aTickNq, mismoNivel, canonizarNiveles, textoUnido, aNqRatio,
 } from './gex-walls.mjs';
 
@@ -1252,6 +1252,27 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
   assert.equal(leerPx('AMEX:SPY', 728).ok, false);
   assert.equal(leerPx('CME_MINI:NQ1!', 0).motivo, 'sin precio');
   assert.equal(vm.runInNewContext(expresionPrecioNq(), { window: {} }).motivo, 'sin-tv');
+  const tVela = 1764680400;
+  const leerVelas = vm.runInNewContext(expresionPrecioNq(), {
+    window: { TradingViewApi: {
+      activeChart: () => ({ resolution: () => '1' }),
+      _activeChartWidgetWV: { value: () => ({ _chartWidget: { model: () => ({ mainSeries: () => ({
+        symbol: () => 'CME_MINI:NQ1!',
+        symbolInfo: () => null,
+        bars: () => ({
+          _items: [0, 1, 2, 3].map(i => ({ value: [tVela + i * 60, 26000 + i, 26010, 25990, 26040 + i] })),
+          last: () => ({ value: [tVela + 180, 26003, 26010, 25990, 26043] }),
+        }),
+      }) }) } }) },
+    } },
+  });
+  assert.equal(leerVelas.ok, true);
+  assert.equal(leerVelas.price, 26043);
+  assert.equal(leerVelas.resolucion, '1');
+  assert.equal(leerVelas.barras.length, 4);
+  assert.equal(leerVelas.barras[0].precio, 26040);
+  assert.equal(leerVelas.barras[3].timeMs, (tVela + 180) * 1000);
+  assert.equal(leerVelas.barras[3].precio, 26043);
   const srcPx = expresionPrecioNq();
   assert.doesNotMatch(srcPx, /placeOrder|closePosition|setSymbol|createShape|setInputValues/);
   assert.doesNotMatch(expresionAplicar(conNq), /mainSeries|bars\(\)|placeOrder|closePosition|setSymbol|createShape/);
@@ -1364,6 +1385,7 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
     dir: dirE,
     ahora: () => Date.parse('2026-11-27T13:00:00Z'),
     precioNq: async () => { n++; return { ok: false, motivo: 'sin-tv' }; },
+    cotizar: async () => ({ nq: null, qqq: null, spy: null }),
     bajar: async (sym) => ({ json: sym === 'QQQ' ? json : zgJson, bytes: 1, ms: 1 }),
     aplicar: async () => { aplicadosE++; return { ok: true }; },
   });
@@ -2441,6 +2463,99 @@ function velasFijas(ahora, n, nq, etf) {
   assert.equal((await g.correr()).ok, true);
   assert.deepEqual(aplicados, [640, 650, 660]);
   assert.equal(g.estado().turno, '2026-12-02 10:00');
+}
+
+// El NQ del ratio sale de las velas de 1 min del gráfico. Yahoo NQ=F solo si el chart no está.
+{
+  const ahora = Date.parse('2026-11-27T15:00:00.000Z');
+  const base = Math.floor(ahora / 60000) * 60000;
+  const chartBarras = [];
+  for (let i = 1; i <= 5; i++) chartBarras.push({ timeMs: base - i * 60000, precio: 26040 });
+  chartBarras.push({ timeMs: base + 15000, precio: 26120 });
+  const etf = (px) => ({ precio: px, timeMs: ahora - 90 * 1000, barras: [1, 2, 3, 4, 5].map(i => ({ timeMs: base - i * 60000, precio: px })) });
+  const yahooA = { barras: [1, 2, 3].map(i => ({ timeMs: base - i * 60000, precio: 25000 })) };
+  const yahooB = { barras: [1, 2, 3].map(i => ({ timeMs: base - i * 60000, precio: 27000 })) };
+  const chart = { ok: true, resolucion: '1', price: 26120, barras: chartBarras };
+  const elegido = barrasNqDelCorte({ chart, yahooNq: yahooA, ahora });
+  assert.equal(elegido.origen, 'chart');
+  assert.equal(elegido.aviso, 'NQ gráfico');
+  assert.equal(elegido.barras.length, 5, 'la vela del minuto en curso no entra');
+  assert.ok(elegido.barras.every(b => b.precio === 26040));
+  const ladoA = resolverLado({ ahora, nqVivo: 26120, barrasNq: elegido.barras, avisoNq: elegido.aviso, yahooNq: yahooA, yahooEtf: etf(620) });
+  const ladoB = resolverLado({ ahora, nqVivo: 27000, barrasNq: elegido.barras, avisoNq: elegido.aviso, yahooNq: yahooB, yahooEtf: etf(620) });
+  assert.equal(ladoA.fuente, 'mediana');
+  assert.equal(ladoA.velas, 3);
+  assert.equal(ladoA.ratio, 42);
+  assert.equal(ladoB.ratio, ladoA.ratio, 'dos PCs con el mismo chart dan el mismo ratio');
+  assert.match(ladoA.aviso, /NQ gráfico/);
+  const soloA = resolverLado({ ahora, yahooNq: yahooA, yahooEtf: etf(620) });
+  const soloB = resolverLado({ ahora, yahooNq: yahooB, yahooEtf: etf(620) });
+  assert.notEqual(soloA.ratio, soloB.ratio, 'Yahoo atrasado y distinto sí parte el ratio');
+  assert.notEqual(ladoA.ratio, soloA.ratio);
+  const fb = barrasNqDelCorte({ chart: { ok: false, motivo: 'sin-tv' }, yahooNq: yahooA, ahora });
+  assert.equal(fb.origen, 'yahoo');
+  assert.match(fb.aviso, /NQ Yahoo \(sin-tv\)/);
+  const ladoFb = resolverLado({ ahora, barrasNq: fb.barras, avisoNq: fb.aviso, yahooEtf: etf(620) });
+  assert.equal(ladoFb.ratio, soloA.ratio);
+  assert.match(ladoFb.aviso, /NQ Yahoo \(sin-tv\)/);
+  const marco = barrasNqDelCorte({ chart: { ok: true, resolucion: '5', barras: chartBarras }, yahooNq: yahooA, ahora });
+  assert.equal(marco.origen, 'yahoo');
+  assert.match(marco.aviso, /está en 5, no en 1 minuto/);
+  const vacio = barrasNqDelCorte({ chart: { ok: true, resolucion: '1', barras: [] }, yahooNq: yahooA, ahora });
+  assert.match(vacio.aviso, /no trae velas/);
+  const sinCerradas = barrasNqDelCorte({
+    chart: { ok: true, resolucion: '1', barras: [{ timeMs: base + 1000, precio: 26120 }] },
+    yahooNq: yahooA, ahora,
+  });
+  assert.match(sinCerradas.aviso, /no trae velas de 1 minuto cerradas/);
+
+  const cotizarPc = (yahooPrecio) => async () => ({
+    nq: { barras: [1, 2, 3].map(i => ({ timeMs: base - i * 60000, precio: yahooPrecio })) },
+    qqq: etf(620),
+    spy: etf(500),
+  });
+  const correrPc = async (yahooPrecio) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-chart-'));
+    const aplicados = [];
+    const g = crearGexWalls({
+      dir,
+      ahora: () => ahora,
+      precioNq: async () => ({ ok: true, price: 26120, symbol: 'CME_MINI:NQ1!', resolucion: '1', barras: chartBarras }),
+      cotizar: cotizarPc(yahooPrecio),
+      bajar: async (sym) => ({ json: sym === 'QQQ' ? json : zgJson, bytes: 10, ms: 1 }),
+      aplicar: async (v) => { aplicados.push(JSON.parse(JSON.stringify(v))); return { ok: true, cambio: true }; },
+    });
+    const r = await g.correr();
+    return { r, aplicados, log: fs.readFileSync(path.join(dir, 'gex.log'), 'utf8') };
+  };
+  const pc1 = await correrPc(25000);
+  const pc2 = await correrPc(27000);
+  assert.equal(pc1.r.ok, true, JSON.stringify(pc1.r));
+  assert.equal(pc2.r.ok, true, JSON.stringify(pc2.r));
+  assert.equal(pc1.aplicados[0].nqRatioQqq, 42);
+  assert.equal(pc1.aplicados[0].nqQqqCall, pc2.aplicados[0].nqQqqCall);
+  assert.equal(pc1.aplicados[0].nqRatioQqq, pc2.aplicados[0].nqRatioQqq);
+  assert.equal(pc1.aplicados[0].nqRatioSpy, pc2.aplicados[0].nqRatioSpy);
+  assert.match(pc1.log, /NQ gráfico/);
+  assert.doesNotMatch(pc1.log, /NQ Yahoo/);
+  assert.equal(pc1.aplicados[0].nqQqqCall, aNqRatio(pc1.aplicados[0].qqqCall, 42));
+
+  const dirFb = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-yahoo-'));
+  const aplicadosFb = [];
+  const gFb = crearGexWalls({
+    dir: dirFb,
+    ahora: () => ahora,
+    precioNq: async () => ({ ok: false, motivo: 'sin-tv' }),
+    cotizar: cotizarPc(25000),
+    bajar: async (sym) => ({ json: sym === 'QQQ' ? json : zgJson, bytes: 10, ms: 1 }),
+    aplicar: async (v) => { aplicadosFb.push(JSON.parse(JSON.stringify(v))); return { ok: true, cambio: true }; },
+  });
+  const rFb = await gFb.correr();
+  assert.equal(rFb.ok, true, JSON.stringify(rFb));
+  const logFb = fs.readFileSync(path.join(dirFb, 'gex.log'), 'utf8');
+  assert.match(logFb, /NQ Yahoo \(sin-tv\)/);
+  assert.equal(aplicadosFb[0].nqRatioQqq, soloA.ratio);
+  assert.notEqual(aplicadosFb[0].nqQqqCall, pc1.aplicados[0].nqQqqCall);
 }
 
 console.log('gex-walls ok');
