@@ -11,7 +11,7 @@ import {
   proximoVencimiento, R, horasEntre, horasParedes, HORARIO, CORTE_APERTURA, CORTES_EXTRA, INPUTS, INPUTS_BASE, INPUTS_NQ, preciosNqFijos,
   UMBRAL_TOP2, BIT_TOP2, evaluarTop2, textoTop5, registroTop5,
   horaPrecioCboe, cotizacionDeYahoo, resolverLado, aplicarLados, bajarCotizacion, textoRatio, VENTANA_VIVO_MS,
-  VELAS_RATIO_MIN, VELAS_RATIO_MAX, mediana, velasAlineadas, barrasNqDelCorte, atrasoChartMin,
+  VELAS_RATIO_MIN, VELAS_RATIO_MAX, mediana, velasAlineadas, barrasNqDelCorte, atrasoChartMin, ratiosDelCorte, partesET,
   TICK_NQ, aTickNq, mismoNivel, canonizarNiveles, textoUnido, aNqRatio,
 } from './gex-walls.mjs';
 
@@ -2638,8 +2638,11 @@ function velasFijas(ahora, n, nq, etf) {
   assert.ok(Math.abs(pcVivo.aplicados[0].nqSpyCall - pcAtraso.aplicados[0].nqSpyCall) <= 0.5);
   assert.match(pcVivo.log, /2026-11-27T14:57:00\.000Z–2026-11-27T14:59:00\.000Z/);
   assert.match(pcVivo.log, /NQ chart en vivo/);
+  assert.match(pcVivo.log, /método directo/);
+  assert.doesNotMatch(pcVivo.log, /NQ\/QQQ × QQQ\/SPY/);
   assert.match(pcAtraso.log, /2026-11-27T14:47:00\.000Z–2026-11-27T14:49:00\.000Z/);
   assert.match(pcAtraso.log, /NQ chart 10 min atrasado/);
+  assert.match(pcAtraso.log, /método NQ\/QQQ × QQQ\/SPY/);
   assert.doesNotMatch(pcAtraso.log, /NQ Yahoo/);
 
   const dirSin = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-sin-chart-'));
@@ -2659,7 +2662,10 @@ function velasFijas(ahora, n, nq, etf) {
   const logSin = fs.readFileSync(path.join(dirSin, 'gex.log'), 'utf8');
   assert.match(logSin, /NQ Yahoo \(sin-tv\)/);
   assert.match(logSin, /09:57–09:59 ET/);
+  assert.match(logSin, /método directo/);
+  assert.doesNotMatch(logSin, /NQ\/QQQ × QQQ\/SPY/);
   assert.equal(aplicadosSin[0].nqRatioQqq, 42);
+  assert.equal(aplicadosSin[0].nqRatioSpy, pcVivo.aplicados[0].nqRatioSpy);
   assert.equal(aplicadosSin[0].nqQqqCall, pcVivo.aplicados[0].nqQqqCall);
 
   const soloReciente = {
@@ -2813,6 +2819,192 @@ function velasFijas(ahora, n, nq, etf) {
   panel = false;
   await gPanel.correr();
   assert.equal(cPanel, 1);
+
+  const dirEspera = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-ancho-espera-'));
+  let relojAncho = Date.parse('2026-12-02T15:00:00.000Z');
+  let cEspera = 0;
+  const gEspera = crearGexWalls({
+    dir: dirEspera,
+    ahora: () => relojAncho,
+    migrarAncho: async () => { cEspera++; return { ok: false, motivo: 'sin-tv' }; },
+    bajar: async () => { throw new Error('no'); },
+    aplicar: async () => ({ ok: true }),
+  });
+  await gEspera.correr();
+  assert.equal(cEspera, 1);
+  relojAncho += 15000;
+  await gEspera.correr();
+  assert.equal(cEspera, 1, 'sin la marca no se llama a TradingView en cada vuelta de 15 s');
+  relojAncho += 105000;
+  await gEspera.correr();
+  assert.equal(cEspera, 2, 'a los 120 s se reintenta');
+}
+
+// Velas reales del 2 dic 2026 (Yahoo 1 min). El chart 10 min atrasado queda a ±3 pt del chart en vivo.
+{
+  const velasDia = JSON.parse(fs.readFileSync(new URL('./fixtures/velas-2026-12-02.json', import.meta.url), 'utf8'));
+  const barrasDe = (filas) => filas.map(([timeMs, precio]) => ({ timeMs, precio }));
+  const nqDia = barrasDe(velasDia.nq);
+  const qqqDia = barrasDe(velasDia.qqq);
+  const spyDia = barrasDe(velasDia.spy);
+  const yahooN = { barras: nqDia };
+  const yahooQ = { barras: qqqDia, precio: qqqDia.at(-1).precio, timeMs: qqqDia.at(-1).timeMs };
+  const yahooS = { barras: spyDia, precio: spyDia.at(-1).precio, timeMs: spyDia.at(-1).timeMs };
+  const corteMs = (hhmm) => {
+    const [h, m] = hhmm.split(':').map(Number);
+    return Date.UTC(2026, 11, 2, h + 5, m);
+  };
+  const precioAntes = (barras, T) => {
+    let px = 0;
+    for (const b of barras) if (b.timeMs < T) px = b.precio;
+    return px;
+  };
+  const chartEn = (hasta) => ({
+    ok: true, resolucion: '1',
+    barras: nqDia.filter(b => b.timeMs < hasta).concat([{ timeMs: hasta + 1000, precio: 1 }]),
+  });
+  const medianaDe = (a) => {
+    const s = [...a].sort((x, y) => x - y);
+    const i = Math.floor(s.length / 2);
+    return s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2;
+  };
+  assert.equal(partesET(corteMs('08:00')).hour, 8);
+  assert.equal(partesET(corteMs('09:45')).minute, 45);
+  assert.equal(partesET(corteMs('16:00')).hour, 16);
+  const dQ = [];
+  const dS = [];
+  const dBug = [];
+  for (const hora of HORAS_ET) {
+    const T = corteMs(hora);
+    const ev = barrasNqDelCorte({ chart: chartEn(T), ahora: T });
+    const ea = barrasNqDelCorte({ chart: chartEn(T - 10 * 60000), ahora: T });
+    assert.equal(ev.origen, 'chart', hora);
+    assert.ok(ev.atrasoMin <= 1, `${hora} atraso vivo ${ev.atrasoMin}`);
+    assert.equal(ea.origen, 'chart', hora);
+    assert.ok(ea.atrasoMin >= 9, `${hora} atraso ${ea.atrasoMin}`);
+    const vivo = ratiosDelCorte({
+      ahora: T, barrasNq: ev.barras, avisoNq: ev.aviso, origenNq: 'chart', atrasoMin: ev.atrasoMin,
+      yahooNq: yahooN, yahooQqq: yahooQ, yahooSpy: yahooS,
+    });
+    const atras = ratiosDelCorte({
+      ahora: T, barrasNq: ea.barras, avisoNq: ea.aviso, origenNq: 'chart', atrasoMin: ea.atrasoMin,
+      yahooNq: yahooN, yahooQqq: yahooQ, yahooSpy: yahooS,
+    });
+    const qDir = resolverLado({ ahora: T, barrasNq: ev.barras, avisoNq: ev.aviso, origenNq: 'chart', yahooEtf: yahooQ, yahooNq: yahooN });
+    const sDir = resolverLado({ ahora: T, barrasNq: ev.barras, avisoNq: ev.aviso, origenNq: 'chart', yahooEtf: yahooS, yahooNq: yahooN });
+    const qAtr = resolverLado({ ahora: T, barrasNq: ea.barras, avisoNq: ea.aviso, origenNq: 'chart', yahooEtf: yahooQ, yahooNq: yahooN });
+    const sAtr = resolverLado({ ahora: T, barrasNq: ea.barras, avisoNq: ea.aviso, origenNq: 'chart', yahooEtf: yahooS, yahooNq: yahooN });
+    assert.equal(vivo.qqq.ratio, qDir.ratio, `${hora} QQQ en vivo`);
+    assert.equal(vivo.spy.ratio, sDir.ratio, `${hora} SPY en vivo`);
+    assert.equal(vivo.qqq.metodo, 'directo', hora);
+    assert.equal(vivo.spy.metodo, 'directo', hora);
+    assert.equal(atras.qqq.ratio, qAtr.ratio, `${hora} QQQ atrasado sigue directo`);
+    assert.equal(atras.spy.metodo, 'NQ/QQQ × QQQ/SPY', hora);
+    assert.match(atras.spy.aviso, /método NQ\/QQQ × QQQ\/SPY/);
+    const qqqPx = precioAntes(qqqDia, T);
+    const spyPx = precioAntes(spyDia, T);
+    assert.ok(qqqPx > 0 && spyPx > 0, hora);
+    const dq = Math.abs(aNqRatio(qqqPx, vivo.qqq.ratio) - aNqRatio(qqqPx, atras.qqq.ratio));
+    const ds = Math.abs(aNqRatio(spyPx, vivo.spy.ratio) - aNqRatio(spyPx, atras.spy.ratio));
+    const db = Math.abs(aNqRatio(spyPx, vivo.spy.ratio) - aNqRatio(spyPx, sAtr.ratio));
+    assert.ok(dq <= 3, `${hora} QQQ ${dq} pt`);
+    assert.ok(ds <= 3, `${hora} SPY ${ds} pt`);
+    dQ.push(dq); dS.push(ds); dBug.push(db);
+  }
+  assert.equal(dQ.length, HORAS_ET.length);
+  assert.ok(Math.max(...dBug) > 50, `el SPY directo del chart atrasado sigue lejos (máx ${Math.max(...dBug)})`);
+  const n2 = (n) => (Math.round(n * 100) / 100).toFixed(2);
+  console.log(`velas reales 2026-12-02 (${dQ.length} cortes): QQQ mediana ${n2(medianaDe(dQ))} máx ${n2(Math.max(...dQ))} pt · SPY mediana ${n2(medianaDe(dS))} máx ${n2(Math.max(...dS))} pt · SPY directo mediana ${n2(medianaDe(dBug))} máx ${n2(Math.max(...dBug))} pt`);
+
+  const T10 = corteMs('10:00');
+  const barrasYahoo = nqDia.filter(b => b.timeMs < T10);
+  const yahoo = ratiosDelCorte({
+    ahora: T10, barrasNq: barrasYahoo, avisoNq: 'NQ Yahoo (sin-tv)', origenNq: 'yahoo', atrasoMin: 10,
+    yahooNq: yahooN, yahooQqq: yahooQ, yahooSpy: yahooS,
+  });
+  const yq = resolverLado({ ahora: T10, barrasNq: barrasYahoo, avisoNq: 'NQ Yahoo (sin-tv)', origenNq: 'yahoo', yahooEtf: yahooQ, yahooNq: yahooN });
+  const ys = resolverLado({ ahora: T10, barrasNq: barrasYahoo, avisoNq: 'NQ Yahoo (sin-tv)', origenNq: 'yahoo', yahooEtf: yahooS, yahooNq: yahooN });
+  assert.equal(yahoo.qqq.ratio, yq.ratio);
+  assert.equal(yahoo.spy.ratio, ys.ratio);
+  assert.equal(yahoo.qqq.metodo, 'directo');
+  assert.equal(yahoo.spy.metodo, 'directo');
+  assert.doesNotMatch(yahoo.spy.aviso, /QQQ\/SPY/);
+}
+
+// Dos PCs en el primer segundo y a los 47 s del corte usan la misma vela cerrada.
+{
+  const tA = Date.parse('2026-12-02T15:00:00.300Z');
+  const tB = Date.parse('2026-12-02T15:00:47.000Z');
+  const base = Math.floor(tA / 60000) * 60000;
+  const mins = [4, 3, 2, 1].map(i => base - i * 60000);
+  const nqPx = [40000, 41000, 42000, 43000];
+  const qqqBarras = mins.map(m => ({ timeMs: m, precio: 1000 })).concat([{ timeMs: base + 1000, precio: 1000 }]);
+  const spyBarras = mins.map(m => ({ timeMs: m, precio: 800 })).concat([{ timeMs: base + 1000, precio: 800 }]);
+  const hasta959 = mins.map((m, i) => ({ timeMs: m, precio: nqPx[i] }));
+  const con1000 = hasta959.concat([{ timeMs: base + 20000, precio: 99999 }]);
+  const con1000temprano = hasta959.concat([{ timeMs: tA + 200, precio: 99999 }]);
+  const yahooQ = { barras: qqqBarras, precio: 1000, timeMs: tA };
+  const yahooS = { barras: spyBarras, precio: 800, timeMs: tA };
+  const leer = (barras, ahora) => {
+    const e = barrasNqDelCorte({ chart: { ok: true, resolucion: '1', barras }, ahora });
+    return ratiosDelCorte({
+      ahora, barrasNq: e.barras, avisoNq: e.aviso, origenNq: 'chart', atrasoMin: e.atrasoMin,
+      yahooQqq: yahooQ, yahooSpy: yahooS,
+    });
+  };
+  const a = leer(hasta959, tA);
+  const b = leer(con1000, tB);
+  const c = leer(con1000temprano, tA);
+  assert.equal(atrasoChartMin(hasta959, tA), 1);
+  assert.equal(atrasoChartMin(con1000, tB), 0);
+  assert.equal(a.qqq.ratio, 42);
+  assert.equal(a.qqq.desdeMs, base - 3 * 60000);
+  assert.equal(a.qqq.hastaMs, base - 60000);
+  assert.equal(a.spy.metodo, 'directo');
+  assert.equal(b.qqq.ratio, a.qqq.ratio);
+  assert.equal(b.spy.ratio, a.spy.ratio);
+  assert.equal(c.qqq.ratio, a.qqq.ratio);
+  assert.equal(c.spy.ratio, a.spy.ratio);
+  assert.equal(b.qqq.desdeMs, a.qqq.desdeMs);
+  assert.equal(b.qqq.hastaMs, a.qqq.hastaMs);
+  assert.equal(c.qqq.desdeMs, a.qqq.desdeMs);
+}
+
+// Un corte que esperó por CBOE deja la causa en la misma línea del retraso.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-causa-cboe-'));
+  let reloj = Date.parse('2026-12-02T15:00:00.000Z');
+  let falla = true;
+  const marca = { precio: '2026-12-02T10:02:00', publicado: '2026-12-02 15:02:05' };
+  const g = crearGexWalls({
+    dir,
+    ahora: () => reloj,
+    reintentoMs: 120000,
+    precioNq: async () => {
+      const v = velasFijas(reloj, 8, 26040, 620);
+      return { ok: true, price: 26040, resolucion: '1', barras: v.barrasNq.concat([{ timeMs: Math.floor(reloj / 60000) * 60000 + 1000, precio: 1 }]) };
+    },
+    cotizar: async () => {
+      const v = velasFijas(reloj, 8, 26040, 620);
+      const s = velasFijas(reloj, 8, 26040, 500);
+      return { nq: { barras: v.barrasNq }, qqq: { precio: 620, timeMs: reloj, barras: v.barrasEtf }, spy: { precio: 500, timeMs: reloj, barras: s.barrasEtf } };
+    },
+    bajar: async (sym) => {
+      if (falla) throw new Error('QQQ HTTP 403');
+      return {
+        json: sym === 'QQQ' ? cadenaDia('QQQ', '261202', 620, 650, 640, marca) : cadenaDia('SPY', '261202', 500, 505, 490, marca),
+        bytes: 10, ms: 2,
+      };
+    },
+    aplicar: async () => ({ ok: true, cambio: true }),
+  });
+  assert.match((await g.correr()).linea, /QQQ HTTP 403/);
+  falla = false;
+  reloj = Date.parse('2026-12-02T15:02:05.000Z');
+  const bien = await g.correr();
+  assert.equal(bien.ok, true, JSON.stringify(bien));
+  assert.match(bien.linea, /corte 10:00 corrido 10:02:05 retraso 125 s · causa CBOE \(QQQ HTTP 403\)/);
+  assert.match(fs.readFileSync(path.join(dir, 'gex.log'), 'utf8'), /corte 10:00 corrido 10:02:05 retraso 125 s · causa CBOE \(QQQ HTTP 403\)/);
 }
 
 console.log('gex-walls ok');

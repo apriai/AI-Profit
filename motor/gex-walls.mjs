@@ -8,12 +8,16 @@
 // y se añade uno a las 09:45. En cada corte lee una vez el precio del gráfico (NQ o MNQ) y pasa los strikes a un
 // precio fijo de NQ («Fixed NQ levels»). El ratio NQ/QQQ y NQ/SPY es la mediana de las últimas 3 velas de 1 minuto
 // ya cerradas del NQ del gráfico, cada una dividida por el QQQ o SPY del mismo minuto. El gráfico gratis marca
-// NQ ~10 min atrasado y el ETF en vivo: no se parte ese NQ contra el ETF de ahora. El registro dice el minuto y
-// el atraso. Sin pares de ese minuto, el NQ sale de Yahoo NQ=F alineado, luego el print de CBOE, luego el ratio
-// anterior. Tampoco se usa el spot atrasado de CBOE (`current_price`, ~15 min; el `timestamp` del JSON es la hora
-// de publicación, no la del precio). Hasta el corte siguiente las líneas no se mueven con la vela.
+// NQ ~10 min atrasado y el ETF en vivo: no se parte ese NQ contra el ETF de ahora. Si esas velas no son las más
+// recientes, SPY = (mediana NQ/QQQ de ese tramo) × (QQQ/SPY de las 3 últimas velas cerradas). Con el chart en
+// vivo, y si el NQ sale de Yahoo, SPY sigue siendo el NQ/SPY directo. El registro dice el minuto, el atraso y el
+// método. La vela del minuto ET en curso no entra, haya llegado o no su primera operación. Sin pares de ese
+// minuto, el NQ sale de Yahoo NQ=F alineado, luego el print de CBOE, luego el ratio anterior. Tampoco se usa el
+// spot atrasado de CBOE (`current_price`, ~15 min; el `timestamp` del JSON es la hora de publicación, no la del
+// precio). Hasta el corte siguiente las líneas no se mueven con la vela.
 // «Fixed: ± points» se migra una sola vez: si el estudio tiene exactamente 20 (el default de 0.10.68–0.13.3) pasa a 9.
-// Otro valor no se toca. El flag queda en disco: un 20 puesto después a mano se respeta.
+// Otro valor no se toca. El flag queda en disco: un 20 puesto después a mano se respeta. Si TradingView no
+// responde, el siguiente intento espera 120 s: no se llama en cada vuelta de 15 s.
 // No envía órdenes.
 // Con el panel de operar abierto o un trade abierto no se escribe en el gráfico, ni al prender el ojo.
 // La descarga del corte y el recálculo del ojo sí corren a su hora y quedan guardados. Al cerrarse se aplica eso, sin volver a bajar.
@@ -722,13 +726,18 @@ function esMarcoUnMinuto(barras) {
 function cerradasNq(barras, ahora) {
   const t = Number(ahora);
   const minutoActual = Number.isFinite(t) ? minutoDe(t) : Infinity;
-  // La vela más nueva del feed es la abierta, también cuando el feed va atrasado.
   const abierto = extremoMinutos(barras);
+  const atraso = Number.isFinite(t) && abierto ? Math.round((minutoActual - abierto) / 60000) : 0;
+  // La vela del minuto ET en curso no entra, aunque su primera operación todavía no haya llegado.
+  // En un feed atrasado (2 min o más) la más nueva sigue abierta en ese feed: tampoco entra.
+  // Con atraso 0 o 1 la anterior ya cerró. Así 10:00:00.3 y 10:00:47 usan las mismas tres velas.
+  const quitarAbierta = atraso >= 2 ? abierto : 0;
   const out = [];
   for (const b of barras || []) {
     if (!(b && b.precio > 0) || !(b.timeMs > 0)) continue;
     const min = minutoDe(b.timeMs);
-    if (min >= minutoActual || (abierto && min >= abierto)) continue;
+    if (min >= minutoActual) continue;
+    if (quitarAbierta && min >= quitarAbierta) continue;
     out.push({ timeMs: b.timeMs, precio: b.precio });
   }
   return out;
@@ -761,16 +770,22 @@ export function resolverLado({ nqVivo, ahora, yahooNq, yahooEtf, barrasNq, aviso
   const vivoDisponible = !!(nqVivo > 0 && etf && etf.precio > 0 && etf.timeMs > 0 && Number.isFinite(t) && Math.abs(etf.timeMs - t) <= ventanaMs);
   let barras = Array.isArray(barrasNq) ? barrasNq : (yahooNq && yahooNq.barras);
   let avisoN = avisoNq || '';
+  let origenUsado = origenNq === 'chart' ? 'chart' : 'yahoo';
   let pares = velasAlineadas(barras, etf && etf.barras, t, topeMs);
   if (origenNq === 'chart' && pares.length === 0) {
+    origenUsado = 'yahoo';
     avisoN = [avisoN, 'sin pares del mismo minuto', 'NQ Yahoo'].filter(Boolean).join('; ');
     barras = (yahooNq && yahooNq.barras) || [];
     pares = velasAlineadas(barras, etf && etf.barras, t, topeMs);
   }
+  const conOrigen = (lado) => {
+    if (lado && typeof lado === 'object') lado.origenUsado = origenUsado;
+    return lado;
+  };
   const unir = (resto) => [avisoN, resto].filter(Boolean).join('; ');
-  if (pares.length >= VELAS_RATIO_MIN) return ladoDeVelas(pares, 'mediana', avisoN);
+  if (pares.length >= VELAS_RATIO_MIN) return conOrigen(ladoDeVelas(pares, 'mediana', avisoN));
   const avisoPocas = `pocas velas alineadas (${pares.length} de ${VELAS_RATIO_MIN})${vivoDisponible ? '; no uso el precio vivo' : ''}`;
-  if (pares.length >= 1) return ladoDeVelas(pares, 'pocas', unir(avisoPocas));
+  if (pares.length >= 1) return conOrigen(ladoDeVelas(pares, 'pocas', unir(avisoPocas)));
   if (cboeSpot > 0 && cboeTimeMs > 0 && Number.isFinite(t) && t - cboeTimeMs <= topeMs && cboeTimeMs - t <= 60000) {
     const min = Math.floor(cboeTimeMs / 60000) * 60000;
     let barra = null;
@@ -782,11 +797,69 @@ export function resolverLado({ nqVivo, ahora, yahooNq, yahooEtf, barrasNq, aviso
     if (barra && Math.abs(barra.timeMs - cboeTimeMs) <= 60000) {
       const lado = ladoOk('cboe+nq', barra.precio, barra.timeMs, cboeSpot, cboeTimeMs);
       lado.aviso = unir(avisoPocas);
-      return lado;
+      return conOrigen(lado);
     }
   }
-  if (ratioPrevio > 0) return { ok: true, fuente: 'anterior', ratio: ratioPrevio, nq: null, nqMs: null, etf: null, etfMs: null, aviso: unir(avisoPocas) };
-  return { ok: false, fuente: 'ninguna', ratio: null, nq: null, nqMs: null, etf: null, etfMs: null, aviso: unir(avisoPocas) };
+  if (ratioPrevio > 0) return conOrigen({ ok: true, fuente: 'anterior', ratio: ratioPrevio, nq: null, nqMs: null, etf: null, etfMs: null, aviso: unir(avisoPocas) });
+  return conOrigen({ ok: false, fuente: 'ninguna', ratio: null, nq: null, nqMs: null, etf: null, etfMs: null, aviso: unir(avisoPocas) });
+}
+
+function anotarMetodo(lado, metodo) {
+  if (!lado || !lado.ok) return lado;
+  lado.metodo = metodo;
+  const frase = metodo === 'directo' ? 'método directo' : `método ${metodo}`;
+  if (!lado.aviso || !String(lado.aviso).includes(frase)) lado.aviso = [lado.aviso, frase].filter(Boolean).join(' · ');
+  return lado;
+}
+// Mediana QQQ/SPY de las últimas 3 velas de 1 min cerradas y emparejadas por minuto.
+export function ratioQqqSobreSpy(barrasQqq, barrasSpy, ahora, topeMs = TOPE_ATRASO_MS) {
+  const pares = velasAlineadas(barrasQqq, barrasSpy, ahora, topeMs);
+  if (!pares.length) return null;
+  const m = mediana(pares.map(p => p.ratio));
+  if (!(m > 0)) return null;
+  return {
+    ratio: Math.round(m * 10000) / 10000,
+    velas: pares.length,
+    desdeMs: pares[pares.length - 1].min,
+    hastaMs: pares[0].min,
+  };
+}
+// Con el chart atrasado, NQ/SPY de hace 10 min no sirve: se arma con el NQ/QQQ de esas velas y el QQQ/SPY de ahora.
+// Chart en vivo y el respaldo de Yahoo se quedan en el cociente directo. El aviso dice qué método se usó.
+export function ratiosDelCorte({ ahora, barrasNq, avisoNq, origenNq, atrasoMin, yahooNq, yahooQqq, yahooSpy, nqVivo, cboeQ, cboeS, ratioPrevioQ, ratioPrevioS } = {}) {
+  const qqq = resolverLado({
+    nqVivo, ahora, yahooNq, yahooEtf: yahooQqq, barrasNq, avisoNq, origenNq,
+    cboeSpot: cboeQ && cboeQ.spot, cboeTimeMs: cboeQ && cboeQ.timeMs, ratioPrevio: ratioPrevioQ,
+  });
+  const directoSpy = () => resolverLado({
+    nqVivo, ahora, yahooNq, yahooEtf: yahooSpy, barrasNq, avisoNq, origenNq,
+    cboeSpot: cboeS && cboeS.spot, cboeTimeMs: cboeS && cboeS.timeMs, ratioPrevio: ratioPrevioS,
+  });
+  const atrasado = origenNq === 'chart' && qqq.origenUsado === 'chart' && atrasoMin >= 2
+    && qqq.ok && (qqq.fuente === 'mediana' || qqq.fuente === 'pocas') && qqq.ratio > 0;
+  let spy;
+  if (atrasado) {
+    const cruz = ratioQqqSobreSpy(yahooQqq && yahooQqq.barras, yahooSpy && yahooSpy.barras, ahora);
+    if (cruz && cruz.ratio > 0) {
+      spy = {
+        ok: true,
+        fuente: qqq.fuente,
+        nq: null, nqMs: null, etf: null, etfMs: null,
+        ratio: Math.round(qqq.ratio * cruz.ratio * 10000) / 10000,
+        velas: qqq.velas,
+        desdeMs: qqq.desdeMs,
+        hastaMs: qqq.hastaMs,
+        origenUsado: 'chart',
+        metodo: 'NQ/QQQ × QQQ/SPY',
+        aviso: [
+          qqq.aviso,
+          `método NQ/QQQ × QQQ/SPY ${cruz.velas} velas ${minutoET(cruz.desdeMs)}–${minutoET(cruz.hastaMs)} ET`,
+        ].filter(Boolean).join(' · '),
+      };
+    } else spy = anotarMetodo(directoSpy(), 'directo (sin QQQ/SPY actual)');
+  } else spy = anotarMetodo(directoSpy(), 'directo');
+  anotarMetodo(qqq, 'directo');
+  return { qqq, spy };
 }
 
 export function aNqRatio(nivel, ratio) {
@@ -1232,10 +1305,12 @@ function sufijoCorte(r) {
   const partes = [];
   const slot = instanteTurno(r && r.turno);
   const corrido = Date.parse(r && r.at || '');
-  if (slot > 0 && Number.isFinite(corrido)) {
-    const retraso = Math.max(0, Math.round((corrido - slot) / 1000));
-    partes.push(`corte ${String(r.turno).slice(-5)} corrido ${relojET(corrido)} retraso ${retraso} s`);
-  }
+    if (slot > 0 && Number.isFinite(corrido)) {
+      const retraso = Math.max(0, Math.round((corrido - slot) / 1000));
+      let txt = `corte ${String(r.turno).slice(-5)} corrido ${relojET(corrido)} retraso ${retraso} s`;
+      if (retraso > 0 && r.causaRetraso) txt += ` · ${r.causaRetraso}`;
+      partes.push(txt);
+    }
   const q = r && r.qqq && r.qqq.cboeMarcas;
   const s = r && r.spy && r.spy.cboeMarcas;
   if (q || s) partes.push(`CBOE QQQ ${fmtMarca(q)} · CBOE SPY ${fmtMarca(s)}`);
@@ -1379,6 +1454,8 @@ export function crearGexWalls(opts = {}) {
   let signoAgotado = false; // un guardado sin signo ya se intentó y no había contratos: no se repite cada 15 s
   let falloCausa = '';
   let falloMsg = '';
+  let causaCboe = '';
+  let anchoProximo = 0;
   let aplicacionPendiente = false; // el corte ya se descargó; falta escribirlo porque el panel o un trade estaba abierto
   let mostradoAlPrender = false; // lo guardado, al prender el ojo, se escribe una sola vez y nunca con el panel abierto
   let anchoMigrado = leerAnchoMigrado(opts.dir);
@@ -1401,6 +1478,7 @@ export function crearGexWalls(opts = {}) {
     const esperaS = Math.round((opts.reintentoMs || 2 * 60 * 1000) / 1000);
     falloCausa = causa;
     falloMsg = msg;
+    if (causa === 'cboe' && msg) causaCboe = msg;
     falloHasta = ahora() + (opts.reintentoMs || 2 * 60 * 1000);
     const texto = linea && /espera \d+ s/.test(linea) ? linea : `${linea} (espera ${esperaS} s)`;
     anotarCausa(turno, causa, texto);
@@ -1506,16 +1584,16 @@ export function crearGexWalls(opts = {}) {
       return { ok: false, motivo: `precio NQ: ${(lee && lee.motivo) || chartError || 'sin precio'}` };
     }
     const previos = ultimo && ultimo.valores;
-    const qqq = resolverLado({
-      nqVivo: px, ahora: t, yahooNq: cotiz && cotiz.nq, yahooEtf: cotiz && cotiz.qqq,
-      barrasNq: elegido.barras, avisoNq: elegido.aviso, origenNq: elegido.origen,
-      cboeSpot: r.qqq && r.qqq.spot, cboeTimeMs: r.qqq && r.qqq.cboeMs, ratioPrevio: ratioPrevio.qqq,
+    const lados = ratiosDelCorte({
+      ahora: t, nqVivo: px, yahooNq: cotiz && cotiz.nq,
+      yahooQqq: cotiz && cotiz.qqq, yahooSpy: cotiz && cotiz.spy,
+      barrasNq: elegido.barras, avisoNq: elegido.aviso, origenNq: elegido.origen, atrasoMin: elegido.atrasoMin,
+      cboeQ: r.qqq && { spot: r.qqq.spot, timeMs: r.qqq.cboeMs },
+      cboeS: r.spy && { spot: r.spy.spot, timeMs: r.spy.cboeMs },
+      ratioPrevioQ: ratioPrevio.qqq, ratioPrevioS: ratioPrevio.spy,
     });
-    const spy = resolverLado({
-      nqVivo: px, ahora: t, yahooNq: cotiz && cotiz.nq, yahooEtf: cotiz && cotiz.spy,
-      barrasNq: elegido.barras, avisoNq: elegido.aviso, origenNq: elegido.origen,
-      cboeSpot: r.spy && r.spy.spot, cboeTimeMs: r.spy && r.spy.cboeMs, ratioPrevio: ratioPrevio.spy,
-    });
+    const qqq = lados.qqq;
+    const spy = lados.spy;
     r.ratio = { qqq, spy, error: cotizError };
     const necesitaQ = !!(r.qqq && r.qqq.contratos);
     const necesitaS = !!(r.spy && r.spy.contratos);
@@ -1535,12 +1613,19 @@ export function crearGexWalls(opts = {}) {
   // Una sola vez por instalación: el 20 viejo de la zona pasa a 9. Con el panel abierto no se escribe.
   async function migrarAnchoSiToca() {
     if (anchoMigrado || !opts.migrarAncho || bloqueado()) return;
+    const t0 = ahora();
+    if (t0 < anchoProximo) return;
     let r;
     try { r = await opts.migrarAncho({ migrado: false }); }
-    catch { return; }
-    if (!r || r.ok === false) return;
-    const t = ahora();
-    const iso = new Date(t).toISOString();
+    catch {
+      anchoProximo = t0 + (opts.reintentoAnchoMs || 120000);
+      return;
+    }
+    if (!r || r.ok === false) {
+      anchoProximo = t0 + (opts.reintentoAnchoMs || 120000);
+      return;
+    }
+    const iso = new Date(ahora()).toISOString();
     if (r.escrito) {
       if (!guardarAnchoMigrado(opts.dir, { anterior: r.anterior, nuevo: r.nuevo, at: iso })) return;
       anchoMigrado = true;
@@ -1605,14 +1690,19 @@ export function crearGexWalls(opts = {}) {
           if (r.error) {
             marcarFallo(turno, 'cboe', r.error, r.linea);
             if (bloqueado() || !aplicacionPendiente) return r;
-          } else {
-            anotarTop5(opts.dir, r);
+            } else {
+              if (causaCboe) r.causaRetraso = `causa CBOE (${causaCboe})`;
+              anotarTop5(opts.dir, r);
             const fijo = await fijarNq(r);
             if (!fijo.ok) {
               const linea = lineaWalls({ ...r, aplicarMs: null, totalMs: ahora() - r.t0, error: fijo.motivo });
               marcarFallo(turno, 'ratio', fijo.motivo, linea);
               if (bloqueado() || !aplicacionPendiente) return { error: fijo.motivo, linea };
             } else {
+              causaCboe = '';
+              falloCausa = '';
+              falloMsg = '';
+              falloHasta = 0;
               if (Array.isArray(r.unidos)) {
                 for (const u of r.unidos) anotarLocal(`${r.at} ${textoUnido(u)}`);
               }
