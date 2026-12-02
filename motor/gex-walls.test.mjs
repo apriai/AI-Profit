@@ -7,26 +7,38 @@ import { instanteExpira } from './gex.mjs';
 import {
   GEX_WALLS_NOMBRE, HORAS_ET, CABECERAS, URLS, URLS_COTIZ, gammaBS, gexDe, contratos0dte, nivelesEtf, zeroGamma, aNq,
   valoresInputs, turnoActual, diaDeMercado, expresionAplicar, expresionPrecioNq, crearGexWalls, lineaWalls,
-  proximoVencimiento, R, horasEntre, horasParedes, HORARIO, CORTE_APERTURA, INPUTS, INPUTS_BASE, INPUTS_NQ, preciosNqFijos,
+  proximoVencimiento, R, horasEntre, horasParedes, HORARIO, CORTE_APERTURA, CORTES_EXTRA, INPUTS, INPUTS_BASE, INPUTS_NQ, preciosNqFijos,
   UMBRAL_TOP2, BIT_TOP2, evaluarTop2, textoTop5, registroTop5,
   horaPrecioCboe, cotizacionDeYahoo, resolverLado, aplicarLados, bajarCotizacion, textoRatio, VENTANA_VIVO_MS,
   VELAS_RATIO_MIN, VELAS_RATIO_MAX, mediana, velasAlineadas,
   TICK_NQ, aTickNq, mismoNivel, canonizarNiveles, textoUnido, aNqRatio,
 } from './gex-walls.mjs';
 
-// Horario, fácil de cambiar. Solo el corte de las 09:30 pasa a las 09:25.
+// Horario: 09:30 pasa a 09:25 y se añade 09:45. Después de las 10:00, cada 30 minutos.
 assert.deepEqual(HORARIO, { desde: '08:00', hasta: '16:00', cadaMin: 30 });
 assert.deepEqual(CORTE_APERTURA, { quita: '09:30', pone: '09:25' });
+assert.deepEqual(CORTES_EXTRA, ['09:45']);
 assert.ok(horasEntre('08:00', '16:00', 30).includes('09:30'));
 assert.deepEqual(HORAS_ET, horasParedes('08:00', '16:00', 30));
-assert.deepEqual(HORAS_ET, horasEntre('08:00', '16:00', 30).map(h => h === '09:30' ? '09:25' : h));
+{
+  const esperado = horasEntre('08:00', '16:00', 30).map(h => h === '09:30' ? '09:25' : h);
+  esperado.push('09:45');
+  esperado.sort((a, b) => {
+    const [ah, am] = a.split(':').map(Number);
+    const [bh, bm] = b.split(':').map(Number);
+    return ah * 60 + am - (bh * 60 + bm);
+  });
+  assert.deepEqual(HORAS_ET, esperado);
+}
 assert.equal(HORAS_ET[0], '08:00');
 assert.equal(HORAS_ET[1], '08:30');
 assert.equal(HORAS_ET[2], '09:00');
 assert.equal(HORAS_ET[3], '09:25');
-assert.equal(HORAS_ET[4], '10:00');
+assert.equal(HORAS_ET[4], '09:45');
+assert.equal(HORAS_ET[5], '10:00');
+assert.equal(HORAS_ET[6], '10:30');
 assert.equal(HORAS_ET.at(-1), '16:00');
-assert.equal(HORAS_ET.length, 17);
+assert.equal(HORAS_ET.length, 18);
 assert.ok(!HORAS_ET.includes('09:30'));
 assert.ok(!HORAS_ET.includes('09:50'));
 assert.ok(!HORAS_ET.includes('16:30'));
@@ -50,12 +62,17 @@ assert.equal(turnoActual(Date.parse('2026-11-27T13:30:00Z')), '2026-11-27 08:30'
 assert.equal(turnoActual(Date.parse('2026-11-27T14:24:00Z')), '2026-11-27 09:00'); // 9:24 todavía es el de las 9:00
 assert.equal(turnoActual(Date.parse('2026-11-27T14:25:00Z')), '2026-11-27 09:25');
 assert.equal(turnoActual(Date.parse('2026-11-27T14:35:00Z')), '2026-11-27 09:25');
-assert.equal(turnoActual(Date.parse('2026-11-27T14:50:00Z')), '2026-11-27 09:25'); // 9:50 ET pertenece al corte de las 09:25
-assert.equal(turnoActual(Date.parse('2026-11-27T14:59:00Z')), '2026-11-27 09:25');
+assert.equal(turnoActual(Date.parse('2026-11-27T14:44:00Z')), '2026-11-27 09:25'); // 9:44 todavía es el de las 09:25
+assert.equal(turnoActual(Date.parse('2026-11-27T14:45:00Z')), '2026-11-27 09:45');
+assert.equal(turnoActual(Date.parse('2026-11-27T14:50:00Z')), '2026-11-27 09:45'); // 9:50 ET pertenece al corte de las 09:45
+assert.equal(turnoActual(Date.parse('2026-11-27T14:59:00Z')), '2026-11-27 09:45');
 assert.equal(turnoActual(Date.parse('2026-11-27T15:00:00Z')), '2026-11-27 10:00');
 assert.equal(turnoActual(Date.parse('2026-12-02T14:24:00Z')), '2026-12-02 09:00');
 assert.equal(turnoActual(Date.parse('2026-12-02T14:25:00Z')), '2026-12-02 09:25');
-assert.equal(turnoActual(Date.parse('2026-12-02T14:50:00Z')), '2026-12-02 09:25'); // 9:50 ET del 2 dic
+assert.equal(turnoActual(Date.parse('2026-12-02T14:44:00Z')), '2026-12-02 09:25');
+assert.equal(turnoActual(Date.parse('2026-12-02T14:45:00Z')), '2026-12-02 09:45');
+assert.equal(turnoActual(Date.parse('2026-12-02T14:50:00Z')), '2026-12-02 09:45'); // 9:50 ET del 2 dic
+assert.equal(turnoActual(Date.parse('2026-12-02T14:59:00Z')), '2026-12-02 09:45');
 assert.equal(turnoActual(Date.parse('2026-12-02T15:00:00Z')), '2026-12-02 10:00');
 assert.equal(turnoActual(Date.parse('2026-11-27T16:10:00Z')), '2026-11-27 11:00');
 assert.equal(turnoActual(Date.parse('2026-11-27T17:00:00Z')), '2026-11-27 12:00');
@@ -179,9 +196,9 @@ assert.equal(uno.ok, true);
 assert.equal(bajadas, 2);
 assert.equal(aplicados.length, 1);
 assert.equal(aplicados[0].qqqCall, 105);
-assert.equal(w.estado().turno, '2026-11-27 09:25');
+assert.equal(w.estado().turno, '2026-11-27 09:45');
 const log = fs.readFileSync(path.join(dir, 'gex.log'), 'utf8');
-assert.match(log, /walls 2026-11-27 09:25 descarga QQQ 7 ms · SPY 7 ms · cálculo \d+ ms \(zero γ \d+ ms\) · aplicar \d+ ms · total \d+ ms/);
+assert.match(log, /walls 2026-11-27 09:45 descarga QQQ 7 ms · SPY 7 ms · cálculo \d+ ms \(zero γ \d+ ms\) · aplicar \d+ ms · total \d+ ms/);
 // Mismo turno: no vuelve a bajar.
 assert.equal((await w.correr()).nada, true);
 assert.equal(bajadas, 2);
@@ -272,9 +289,9 @@ assert.match(fs.readFileSync(path.join(dirLimpio, 'gex.log'), 'utf8'), /ultimo d
   assert.equal(wr.estado().turno, 'arranque');
   relojR = Date.parse('2026-11-27T14:51:00Z');
   assert.equal((await wr.correr()).ok, true);
-  assert.equal(wr.estado().turno, '2026-11-27 09:25');
+  assert.equal(wr.estado().turno, '2026-11-27 09:45');
   const lineas = fs.readFileSync(path.join(dirR, 'gex.log'), 'utf8').trim().split('\n');
-  assert.match(lineas[lineas.length - 1], /walls 2026-11-27 09:25/);
+  assert.match(lineas[lineas.length - 1], /walls 2026-11-27 09:45/);
   assert.doesNotMatch(lineas[lineas.length - 1], /ultimo dato/);
   assert.equal(aplicadosR[1].v.qqqCall, 105);
 }
@@ -1435,7 +1452,7 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
     cboeSpot: QQQ_ATRASADO, cboeTimeMs: T_CBOE, ratioPrevio: 99,
   });
   assert.equal(med.fuente, 'mediana');
-  assert.equal(med.velas, 8);
+  assert.equal(med.velas, 3);
   assert.equal(med.nq, null);
   assert.equal(med.ratio, ratioQ);
   assert.equal(aNqRatio(660, med.ratio), quieto660);
@@ -1485,7 +1502,7 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
   assert.equal(porVela.nq, null);
   assert.equal(porVela.ratio, Math.round((nqEnCboe / 656.1) * 10000) / 10000);
   assert.notEqual(porVela.ratio, Math.round((NQ2 / 656.1) * 10000) / 10000);
-  assert.match(porVela.aviso, /pocas velas alineadas \(1 de 5\)/);
+  assert.match(porVela.aviso, /pocas velas alineadas \(1 de 3\)/);
   // Una vela de hace más de 20 min no se usa: se queda el ratio anterior.
   const vieja = resolverLado({
     nqVivo: NQ2, ahora: T2,
@@ -1497,7 +1514,7 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
   const nada = resolverLado({ nqVivo: NQ2, ahora: T2, cboeSpot: QQQ_ATRASADO, cboeTimeMs: T_CBOE, ratioPrevio: null });
   assert.equal(nada.ok, false);
   assert.equal(nada.fuente, 'ninguna');
-  assert.match(textoRatio({ qqq: med, spy: { ok: true, fuente: 'vivo', nq: NQ2, nqMs: T2, etf: spyVivo2, etfMs: T2, ratio: ratioS } }), /ratio QQQ mediana 8 velas 2026-11-30T15:52:00\.000Z–2026-11-30T15:59:00\.000Z = 41\.0729/);
+  assert.match(textoRatio({ qqq: med, spy: { ok: true, fuente: 'vivo', nq: NQ2, nqMs: T2, etf: spyVivo2, etfMs: T2, ratio: ratioS } }), /ratio QQQ mediana 3 velas 2026-11-30T15:57:00\.000Z–2026-11-30T15:59:00\.000Z = 41\.0729/);
   assert.match(textoRatio({ qqq: med, spy: { ok: true, fuente: 'vivo', nq: NQ2, nqMs: T2, etf: spyVivo2, etfMs: T2, ratio: ratioS } }), /SPY 733\.82 @ 2026-11-30T16:00:00\.000Z = 36\.8370/);
 
   const pedidos = [];
@@ -1584,8 +1601,8 @@ assert.doesNotMatch(fs.readFileSync(new URL('./orders.mjs', import.meta.url), 'u
   assert.equal(aplicadosS[1].nqRatioSpy, ratioS);
   assert.notEqual(aplicadosS[1].nqQqqCall, falso660);
   const logS = fs.readFileSync(path.join(dirS, 'gex.log'), 'utf8');
-  assert.match(logS, /ratio QQQ mediana 8 velas 2026-11-30T15:52:00\.000Z–2026-11-30T15:59:00\.000Z = 41\.0729/);
-  assert.match(logS, /ratio SPY mediana 8 velas 2026-11-30T15:52:00\.000Z–2026-11-30T15:59:00\.000Z = 36\.8370/);
+  assert.match(logS, /ratio QQQ mediana 3 velas 2026-11-30T15:57:00\.000Z–2026-11-30T15:59:00\.000Z = 41\.0729/);
+  assert.match(logS, /ratio SPY mediana 3 velas 2026-11-30T15:57:00\.000Z–2026-11-30T15:59:00\.000Z = 36\.8370/);
   assert.doesNotMatch(logS, /ratio QQQ vivo/);
   assert.doesNotMatch(logS, /41\.1806/);
   relojS = Date.parse('2026-11-30T16:30:00.000Z');
@@ -1893,8 +1910,8 @@ function etiquetasMuro(p) {
 // Los +34 / +23 / −11 puntos son el hueco que dejó el precio vivo (hasta 2 min atrás) entre PCs.
 // Estos precios arman ese hueco. No están copiados de un log: el log no está en el repositorio.
 {
-  assert.equal(VELAS_RATIO_MIN, 5);
-  assert.equal(VELAS_RATIO_MAX, 10);
+  assert.equal(VELAS_RATIO_MIN, 3);
+  assert.equal(VELAS_RATIO_MAX, 3);
   assert.equal(mediana([42, 80, 42, 42, 42]), 42);
   assert.equal(mediana([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), 5.5);
   const apertura = Date.parse('2026-12-02T14:30:05.000Z'); // 09:30:05 ET
@@ -1916,7 +1933,7 @@ function etiquetasMuro(p) {
   barrasNq.push({ timeMs: base - 25 * 60000, precio: 10000 });
   barrasQ.push({ timeMs: base - 25 * 60000, precio: 100 });
   const pares = velasAlineadas(barrasNq, barrasQ, apertura);
-  assert.equal(pares.length, 8);
+  assert.equal(pares.length, 3);
   assert.ok(pares.every(p => p.ratio === 42));
   assert.equal(mediana(pares.map(p => p.ratio)), 42);
   const strike = 650;
@@ -1958,7 +1975,7 @@ function etiquetasMuro(p) {
     apertura,
   ).length, 1);
 
-  // De 12 velas solo entran las 10 más nuevas. La mediana no es el promedio.
+  // De 12 velas solo entran las 3 más nuevas (ratios 1, 2 y 3). La mediana es 2, no el promedio de las doce.
   const muchasNq = [];
   const muchasQ = [];
   for (let i = 1; i <= 12; i++) {
@@ -1967,13 +1984,15 @@ function etiquetasMuro(p) {
     muchasNq.push({ timeMs: m, precio: ratio * 100 });
     muchasQ.push({ timeMs: m, precio: 100 });
   }
-  const diez = velasAlineadas(muchasNq, muchasQ, apertura);
-  assert.equal(diez.length, 10);
-  assert.equal(mediana(diez.map(p => p.ratio)), 5.5);
-  const ladoDiez = resolverLado({ ahora: apertura, yahooNq: { barras: muchasNq }, yahooEtf: { barras: muchasQ } });
-  assert.equal(ladoDiez.fuente, 'mediana');
-  assert.equal(ladoDiez.ratio, 5.5);
-  // 9 velas en 42 y una en 80: la mediana se queda en 42. El promedio no.
+  const tres = velasAlineadas(muchasNq, muchasQ, apertura);
+  assert.equal(tres.length, 3);
+  assert.deepEqual(tres.map(p => p.ratio), [1, 2, 3]);
+  assert.equal(mediana(tres.map(p => p.ratio)), 2);
+  const ladoTres = resolverLado({ ahora: apertura, yahooNq: { barras: muchasNq }, yahooEtf: { barras: muchasQ } });
+  assert.equal(ladoTres.fuente, 'mediana');
+  assert.equal(ladoTres.velas, 3);
+  assert.equal(ladoTres.ratio, 2);
+  // La más nueva está en 80 y las otras dos en 42: la mediana se queda en 42. El promedio de las tres sería ~54.7.
   const picoNq = [];
   const picoQ = [];
   for (let i = 1; i <= 10; i++) {
@@ -1981,11 +2000,13 @@ function etiquetasMuro(p) {
     picoNq.push({ timeMs: m, precio: (i === 1 ? 80 : 42) * 100 });
     picoQ.push({ timeMs: m, precio: 100 });
   }
-  assert.equal(mediana(velasAlineadas(picoNq, picoQ, apertura).map(p => p.ratio)), 42);
+  const pico = velasAlineadas(picoNq, picoQ, apertura);
+  assert.deepEqual(pico.map(p => p.ratio), [80, 42, 42]);
+  assert.equal(mediana(pico.map(p => p.ratio)), 42);
 
-  // Menos de 5: se usa la mediana de las que hay y se anota. El precio vivo no entra.
-  const pocasNq = barrasNq.slice(0, 3);
-  const pocasQ = barrasQ.slice(0, 3);
+  // Menos de 3: se usa la mediana de las que hay y se anota. El precio vivo no entra.
+  const pocasNq = barrasNq.slice(0, 2);
+  const pocasQ = barrasQ.slice(0, 2);
   const qqqVivo = strike * nqVivo / 27334;
   const pocas = resolverLado({
     nqVivo, ahora: apertura,
@@ -1994,11 +2015,23 @@ function etiquetasMuro(p) {
     ratioPrevio: 99,
   });
   assert.equal(pocas.fuente, 'pocas');
-  assert.equal(pocas.velas, 3);
+  assert.equal(pocas.velas, 2);
   assert.equal(pocas.ratio, 42);
   assert.match(pocas.aviso, /no uso el precio vivo/);
   assert.equal(aNqRatio(strike, pocas.ratio), nivel);
   assert.equal(aNq(strike, nqVivo, qqqVivo) - nivel, 34);
+  const pocasSinVivo = resolverLado({
+    ahora: apertura,
+    yahooNq: { barras: pocasNq },
+    yahooEtf: { barras: pocasQ },
+    ratioPrevio: 99,
+  });
+  assert.equal(pocasSinVivo.fuente, 'pocas');
+  assert.equal(pocasSinVivo.velas, 2);
+  assert.match(pocasSinVivo.aviso, /pocas velas alineadas \(2 de 3\)/);
+  const ninguna = resolverLado({ ahora: apertura, yahooNq: { barras: [] }, yahooEtf: { barras: [] }, ratioPrevio: 99 });
+  assert.equal(ninguna.fuente, 'anterior');
+  assert.match(ninguna.aviso, /pocas velas alineadas \(0 de 3\)/);
 }
 
 function cadenaDia(sym, yymmdd, spot, call, put, marca) {
@@ -2056,7 +2089,7 @@ function velasFijas(ahora, n, nq, etf) {
   assert.notEqual(aplicados.at(-1).nqQqqCall, 27334);
   assert.equal(g.estado().turno, '2026-12-02 09:25');
   const logOjo = fs.readFileSync(path.join(dirOjo, 'gex.log'), 'utf8');
-  assert.match(logOjo, /ratio QQQ mediana 8 velas/);
+  assert.match(logOjo, /ratio QQQ mediana 3 velas/);
   assert.match(logOjo, /corte 09:25 corrido 09:35:00 retraso 600 s/);
   assert.match(logOjo, /CBOE QQQ precio 2026-12-02T09:34:00 publicado 2026-12-02 14:34:40/);
   assert.doesNotMatch(logOjo, /ratio QQQ vivo/);

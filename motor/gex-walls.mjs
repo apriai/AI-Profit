@@ -4,10 +4,10 @@
 // El mismo strike de QQQ o de SPY (Call, Put, Top y los «2») sale en un solo precio de NQ. Un tick de diferencia no abre otra línea.
 // Fórmulas tal cual la especificación (GEX = gamma × OI × 100 × spot² × 0.01; calls +, puts −;
 // gamma de Black-Scholes con r = 0.04 si CBOE no la trae; Zero Gamma en una rejilla de ±5 % en pasos de 0.1 %).
-// La granja calcula de 8:00 a 16:00 ET (HORAS_ET; más una vez al arrancar). El corte de las 09:30 va a las 09:25,
-// antes de la apertura. En cada corte lee una vez el precio del gráfico (NQ o MNQ) y pasa los strikes a un precio
-// fijo de NQ («Fixed NQ levels»). El ratio NQ/QQQ y NQ/SPY es la mediana de las velas de 1 minuto ya cerradas en
-// las que NQ y el ETF caen en el mismo minuto (de 5 a 10). No parte el NQ vivo entre un QQQ o SPY que puede ir
+// La granja calcula de 8:00 a 16:00 ET (HORAS_ET; más una vez al arrancar). El corte de las 09:30 va a las 09:25
+// y se añade uno a las 09:45. En cada corte lee una vez el precio del gráfico (NQ o MNQ) y pasa los strikes a un
+// precio fijo de NQ («Fixed NQ levels»). El ratio NQ/QQQ y NQ/SPY es la mediana de las últimas 3 velas de 1 minuto
+// ya cerradas en las que NQ y el ETF caen en el mismo minuto. No parte el NQ vivo entre un QQQ o SPY que puede ir
 // hasta VENTANA_VIVO_MS atrás, ni entre el spot atrasado de CBOE (`current_price`, ~15 min; el `timestamp` del JSON
 // es la hora de publicación, no la del precio). Hasta el corte siguiente las líneas no se mueven con la vela.
 // No envía órdenes.
@@ -20,8 +20,9 @@ import { parseOpcion, instanteExpira, fechaClave, FERIADOS } from './gex.mjs';
 export const GEX_WALLS_NOMBRE = 'Gex - Put/Call Walls';
 // Fácil de cambiar: de `desde` a `hasta`, cada `cadaMin` minutos, hora de Nueva York, días de mercado.
 export const HORARIO = { desde: '08:00', hasta: '16:00', cadaMin: 30 };
-// Solo se mueve el corte de la apertura. 08:00, 08:30, 09:00, 09:25, 10:00… 16:00.
+// 08:00, 08:30, 09:00, 09:25, 09:45, 10:00, 10:30… 16:00. Después de las 10:00 sigue cada 30 minutos.
 export const CORTE_APERTURA = { quita: '09:30', pone: '09:25' };
+export const CORTES_EXTRA = ['09:45'];
 export function horasEntre(desde, hasta, cadaMin) {
   const [dh, dm] = String(desde).split(':').map(Number);
   const [hh, hm] = String(hasta).split(':').map(Number);
@@ -31,8 +32,17 @@ export function horasEntre(desde, hasta, cadaMin) {
   for (let m = ini; m <= fin; m += paso) out.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
   return out;
 }
-export function horasParedes(desde = HORARIO.desde, hasta = HORARIO.hasta, cadaMin = HORARIO.cadaMin, corte = CORTE_APERTURA) {
-  return horasEntre(desde, hasta, cadaMin).map(h => (h === corte.quita ? corte.pone : h));
+export function horasParedes(desde = HORARIO.desde, hasta = HORARIO.hasta, cadaMin = HORARIO.cadaMin, corte = CORTE_APERTURA, extras = CORTES_EXTRA) {
+  const horas = horasEntre(desde, hasta, cadaMin).map(h => (h === corte.quita ? corte.pone : h));
+  for (const extra of extras || []) {
+    if (!horas.includes(extra)) horas.push(extra);
+  }
+  horas.sort((a, b) => {
+    const [ah, am] = a.split(':').map(Number);
+    const [bh, bm] = b.split(':').map(Number);
+    return ah * 60 + am - (bh * 60 + bm);
+  });
+  return horas;
 }
 export const HORAS_ET = horasParedes();
 // CBOE sirve las cadenas en cdn-api.cboe.com. El host viejo cdn.cboe.com responde 307 a esta misma ruta.
@@ -50,9 +60,9 @@ export const URLS_COTIZ = {
 };
 export const VENTANA_VIVO_MS = 2 * 60 * 1000;
 export const TOPE_ATRASO_MS = 20 * 60 * 1000;
-// Mediana del ratio. Hacen falta al menos 5 velas cerradas y alineadas; se usan como mucho las 10 últimas.
-export const VELAS_RATIO_MIN = 5;
-export const VELAS_RATIO_MAX = 10;
+// Mediana del ratio: las últimas 3 velas cerradas y alineadas. Con menos, se anota el respaldo.
+export const VELAS_RATIO_MIN = 3;
+export const VELAS_RATIO_MAX = 3;
 export const CABECERAS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
   Referer: 'https://www.cboe.com/',
@@ -138,7 +148,7 @@ export function diaDeMercado(ms) {
   return !FERIADOS.has(fechaClave(p.year, p.month, p.day));
 }
 // Última hora de HORAS_ET ya pasada hoy (ET), o null si aún no llega la primera.
-// El hueco de las 09:25 a las 10:00 es del corte de las 09:25 (las 9:50 siguen ahí).
+// De las 09:25 a las 09:44 es el corte de las 09:25. De las 09:45 a las 09:59, el de las 09:45.
 export function turnoActual(ms, horas = HORAS_ET) {
   if (!diaDeMercado(ms)) return null;
   const p = partesET(ms);
@@ -612,7 +622,7 @@ export function mediana(valores) {
   const i = Math.floor(a.length / 2);
   return a.length % 2 ? a[i] : (a[i - 1] + a[i]) / 2;
 }
-// Velas de 1 min ya cerradas, NQ y ETF en el mismo minuto, de la más nueva a la más vieja (como mucho 10).
+// Velas de 1 min ya cerradas, NQ y ETF en el mismo minuto, de la más nueva a la más vieja (como mucho 3).
 // La vela del minuto en curso no entra: todavía no cerró. Un minuto que solo está en un lado tampoco.
 export function velasAlineadas(barrasNq, barrasEtf, ahora, topeMs = TOPE_ATRASO_MS) {
   const t = Number(ahora);
@@ -655,8 +665,8 @@ function ladoDeVelas(pares, fuente, aviso) {
 }
 // Un lado (QQQ o SPY). Nunca devuelve el NQ vivo partido por un ETF suelto, aunque ese ETF
 // tenga menos de VENTANA_VIVO_MS. El 2 dic 2026 ese par movió los muros entre PCs.
-// 1) Mediana de las últimas 5 a 10 velas de 1 min cerradas y alineadas.
-// 2) Si hay menos de 5 pero al menos una, la mediana de esas (queda anotado).
+// 1) Mediana de las últimas 3 velas de 1 min cerradas y alineadas.
+// 2) Si hay menos de 3 pero al menos una, la mediana de esas (queda anotado).
 // 3) Spot de CBOE + vela de NQ=F en el minuto de last_trade_time.
 // 4) El ratio anterior, si no hay velas.
 export function resolverLado({ nqVivo, ahora, yahooNq, yahooEtf, cboeSpot, cboeTimeMs, ratioPrevio, ventanaMs = VENTANA_VIVO_MS, topeMs = TOPE_ATRASO_MS } = {}) {
