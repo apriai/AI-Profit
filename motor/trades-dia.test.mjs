@@ -72,6 +72,15 @@ const granja = { at: '2026-12-03T15:00:05.000Z', direccion: 'COMPRA', tamano: '1
 assert.equal(completarDia([granja], [separados[1]]).length, 1);
 assert.equal(completarDia([{ ...granja, tamano: '8 MNQ', pnl: 50 }], [separados[1]]).length, 2, 'otro tamaño a los 5 s es otro trade');
 
+const guardado025 = { at: '2026-12-03T18:40:00.000Z', abierta: '2026-12-03T18:36:00.000Z', tamano: '1 MNQ', pnl: -413.5, fuente: 'broker', cuenta: 'LFE0TEST00025' };
+const otraCuenta = { at: '2026-12-03T15:00:00.000Z', abierta: '2026-12-03T14:56:00.000Z', tamano: '1 MNQ', pnl: 10, fuente: 'broker', cuenta: 'LFE0TEST00027' };
+const vivo025 = { ...guardado025, cuenta: 'LFE0…025', pnl: -400, aprox: true, fuente: 'broker' };
+const porClave = completarDia([vivo025], [guardado025, otraCuenta]);
+assert.equal(porClave.length, 2, 'la cuenta activa no se come el trade de la otra');
+assert.equal(porClave.find(t => String(t.cuenta).includes('025')).pnl, -400, 'lo vivo reemplaza al guardado equivalente');
+assert.equal(completarDia([], [guardado025, otraCuenta]).length, 2, 'sin fills se quedan los guardados');
+assert.equal(completarDia([{ ...vivo025, abierta: '2026-12-03T18:30:00.000Z' }], [guardado025]).length, 2, 'otra apertura es otro trade');
+
 const ahora = Date.parse('2026-12-03T19:00:00.000Z');
 const prev = { cuenta: fix.A, ex: [
   { id: 'early-open', symbol: 'CME_MINI:MNQZ2026', price: 21000, qty: 4, side: 1, time: Date.parse('2026-12-02T23:46:00.000Z') },

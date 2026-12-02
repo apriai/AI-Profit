@@ -35,6 +35,7 @@ const clic = [
   'estrategia-selector.test.mjs',
   'historial-lista.test.mjs',
   'historial-real.test.mjs',
+  'historial-cuentas.test.mjs',
   'agregar-clic.test.mjs',
   'numeros-granja.test.mjs',
 ];

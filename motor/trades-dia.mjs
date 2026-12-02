@@ -1,6 +1,7 @@
-// Junta el día que se muestra en Historial y en la barra.
-// El bróker a veces devuelve solo el último fill. El registro a veces trae una
-// hora vieja en medio. Ninguno de los dos puede esconder el resto del día.
+// Junta el día que se muestra en Historial, en la métrica y en la barra.
+// Durante el día el bróker solo lee la cuenta activa, y a veces devuelve una
+// lista vacía o solo el último fill. Eso no puede tapar el historial/<día>.json
+// de las otras cuentas ni un trade que TradingView ya no devuelve.
 // No envía órdenes. No lee disco: el servidor le pasa lo que ya cargó.
 import { mismaCuenta } from './sesion-saldo.mjs';
 
@@ -17,27 +18,27 @@ export function guardadosDe(historial) {
   return out;
 }
 
-function puntaje(t) {
-  let s = 0;
-  if (t && typeof t.pnl === 'number' && Number.isFinite(t.pnl)) s += 4;
-  if (!t || t.aprox !== true) s += 2;
-  if (t && t.fuente === 'broker') s += 1;
-  return s;
-}
-
-function prefer(a, b) {
-  const bGana = puntaje(b) >= puntaje(a);
-  const w = bGana ? { ...a, ...b } : { ...b, ...a };
-  w.cuenta = (bGana ? b.cuenta || a.cuenta : a.cuenta || b.cuenta) || a.cuenta || b.cuenta;
-  return w;
-}
-
+// La clave es cuenta + abierta + at + tamaño. Si el archivo viejo no trae la
+// hora de apertura, el trade en vivo con el mismo cierre, tamaño y cuenta es
+// el mismo: lo reemplaza, no se duplica. Dos aperturas distintas son dos trades.
 function mismo(a, b) {
   if (!a || !b || a.at !== b.at) return false;
-  if ((a.direccion || '') !== (b.direccion || '')) return false;
   if (String(a.tamano || '') !== String(b.tamano || '')) return false;
+  const xa = a.abierta ? String(a.abierta) : '';
+  const yb = b.abierta ? String(b.abierta) : '';
+  if (xa && yb && xa !== yb) return false;
   if (a.cuenta && b.cuenta && !mismaCuenta(a.cuenta, b.cuenta)) return false;
   return true;
+}
+
+// Lo que acaba de leer el bróker (o la granja) pisa al guardado equivalente.
+function vivoEncima(guardado, vivo) {
+  const out = { ...guardado, ...vivo };
+  if (!vivo.cuenta) out.cuenta = guardado.cuenta;
+  if (!vivo.abierta) out.abierta = guardado.abierta;
+  if (!vivo.at) out.at = guardado.at;
+  if (vivo.tamano == null || vivo.tamano === '') out.tamano = guardado.tamano;
+  return out;
 }
 
 function cuentasCompat(a, b) {
@@ -50,16 +51,22 @@ function cuentasCompat(a, b) {
 // trade guardado porque esta lectura del bróker no lo trajo.
 export function completarDia(vivos, guardados) {
   const out = [];
-  for (const t of guardados || []) if (t && t.at) out.push({ ...t });
+  // El archivo puede traer la misma cuenta dos veces (el id completo y la
+  // máscara). Es un solo trade: no se suma otra vez.
+  const meter = (t) => {
+    if (!t || !t.at) return;
+    const i = out.findIndex(x => mismo(x, t));
+    if (i >= 0) out[i] = vivoEncima(out[i], t);
+    else out.push({ ...t });
+  };
+  for (const t of guardados || []) meter(t);
   for (const t of vivos || []) {
     if (!t || !t.at) continue;
     if (t.fuente === 'granja') {
       const dup = out.some(x => x.fuente !== 'granja' && x.direccion === t.direccion && String(x.tamano || '') === String(t.tamano || '') && cuentasCompat(x, t) && Math.abs(Date.parse(x.at) - Date.parse(t.at)) < 15000);
       if (dup) continue;
     }
-    const i = out.findIndex(x => mismo(x, t));
-    if (i >= 0) out[i] = prefer(out[i], t);
-    else out.push({ ...t });
+    meter(t);
   }
   out.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   return out;
