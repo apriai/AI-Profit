@@ -24,7 +24,11 @@ function leerTodo(file) {
   try { return parsear(fs.readFileSync(file, 'utf8')); } catch { return []; }
 }
 
-// Lee desde el final hasta cruzar `desdeMs`. Los eventos van en orden cronológico.
+// Lee desde el final hasta cruzar `desdeMs`. El archivo crece en orden, pero una
+// sola línea con hora vieja (un `at` de otro día pegado al final) no puede cortar
+// el día: si no, el historial se queda en el último trade. Se para al ver una
+// racha de eventos viejos, que es el borde de verdad.
+const RACHA_VIEJA = 40;
 export function leerCola(file, desdeMs, chunk = 256 * 1024) {
   const st = stat(file);
   if (!st || !st.size) return [];
@@ -34,6 +38,7 @@ export function leerCola(file, desdeMs, chunk = 256 * 1024) {
     let suffix = Buffer.alloc(0);
     const recientes = [];
     let listo = false;
+    let seguidosViejos = 0;
     while (pos > 0 && !listo) {
       const n = Math.min(chunk, pos);
       pos -= n;
@@ -55,7 +60,11 @@ export function leerCola(file, desdeMs, chunk = 256 * 1024) {
         try { ev = JSON.parse(line); } catch { continue; }
         if (!ev || !ev.at) continue;
         const t = Date.parse(ev.at);
-        if (Number.isFinite(desdeMs) && Number.isFinite(t) && t < desdeMs) { listo = true; break; }
+        if (Number.isFinite(desdeMs) && Number.isFinite(t) && t < desdeMs) {
+          if (++seguidosViejos >= RACHA_VIEJA) { listo = true; break; }
+          continue;
+        }
+        seguidosViejos = 0;
         recientes.push(ev);
       }
     }

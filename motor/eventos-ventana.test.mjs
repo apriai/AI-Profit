@@ -36,4 +36,16 @@ assert.equal(otra.length, 1);
 const amplio = leerEventosDesde(file, null);
 assert.equal(amplio.length, 4001);
 
+const medio = path.join(dir, 'medio.jsonl');
+const at = (min) => new Date(Date.parse('2026-12-03T12:00:00.000Z') + min * 60000).toISOString();
+const lineas2 = [];
+for (let i = 0; i < 4; i++) lineas2.push(JSON.stringify({ at: at(i), type: 'fin_trade', n: i }));
+lineas2.push(JSON.stringify({ at: '2020-01-01T00:00:00.000Z', type: 'lectura' }));
+lineas2.push(JSON.stringify({ at: at(10), type: 'fin_trade', n: 4 }));
+fs.writeFileSync(medio, lineas2.join('\n') + '\n');
+const desdeMedio = Date.parse('2026-12-03T11:00:00.000Z');
+const conHueco = leerCola(medio, desdeMedio, 40).filter(x => x.type === 'fin_trade');
+assert.equal(conHueco.length, 5, 'una hora vieja en medio no puede dejar solo el último trade');
+assert.deepEqual(conHueco.map(x => x.n), [0, 1, 2, 3, 4]);
+
 console.log(`eventos-ventana ok · archivo entero ${tTodo.toFixed(1)} ms · cola ${tCola.toFixed(1)} ms`);
