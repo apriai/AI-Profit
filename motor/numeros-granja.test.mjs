@@ -39,14 +39,19 @@ function plantaEsperada(a) {
 }
 
 // Promedio, SL y TP al agregar, modo «conservar riesgo y objetivo». MNQ: 2 $/punto, 1 $ de comisión.
+// Si el stop ya está del lado de la ganancia, es colchón: el stop nuevo protege ese neto.
 function promedioEsperado({ qty, avg, sl, tp, addQty, addPrice }) {
   const pt = 2;
   const comm = 1;
   const Q = qty + addQty;
   const avgExact = (qty * avg + addQty * addPrice) / Q;
-  const riesgo = dinero(qty * Math.abs(avg - sl) * pt + qty * comm);
+  const gross = qty * Math.abs(avg - sl) * pt;
+  const enGanancia = sl > avg;
+  const base = enGanancia ? dinero(gross - qty * comm) : dinero(gross + qty * comm);
+  const slN = enGanancia
+    ? ceilTick(avgExact + (base + Q * comm) / (Q * pt))
+    : ceilTick(avgExact - (base - Q * comm) / (Q * pt));
   const objetivo = dinero(qty * Math.abs(tp - avg) * pt - qty * comm);
-  const slN = ceilTick(avgExact - (riesgo - Q * comm) / (Q * pt));
   const tpN = ceilTick(avgExact + (objetivo + Q * comm) / (Q * pt));
   return { avgExact, sl: slN, tp: tpN, Q };
 }
@@ -55,6 +60,10 @@ assert.equal(promedioEsperado({ qty: 2, avg: 21000, sl: 20980, tp: 21040, addQty
 assert.equal(promedioEsperado({ qty: 2, avg: 21000, sl: 20980, tp: 21040, addQty: 2, addPrice: 20990 }).tp, 21015.25);
 assert.equal(promedioEsperado({ qty: 4, avg: 20995, sl: 20980, tp: 21040, addQty: 1, addPrice: 20990 }).avgExact, 20994);
 assert.equal(promedioEsperado({ qty: 4, avg: 20995, sl: 20980, tp: 21040, addQty: 1, addPrice: 20990 }).sl, 20982.25);
+const colchon = promedioEsperado({ qty: 2, avg: 21000, sl: 21010, tp: 21080, addQty: 2, addPrice: 21020 });
+assert.equal(colchon.avgExact, 21010);
+assert.equal(colchon.sl, 21015.25);
+assert.equal(colchon.tp, 21050.25);
 
 const HOY = '2026-12-02';
 const TRADES = [
@@ -290,6 +299,24 @@ async function promediar(html, nombre) {
     out[s.id] = { avg: px(esp.avgExact), sl: px(esp.sl), tp: px(esp.tp) };
     await clic('#prLive [data-addx]');
   }
+  // Colchón: el stop ya protege ganancia. Agregar tiene que conservar ese neto.
+  await ev('window.__demo.setPrice(21020)');
+  await ev('(()=>{const t=window.__demo.trade;t.qty=2;t.entry=21000;t.sl=21010;t.tpPrice=21080;return true})()');
+  await dormir(1200);
+  if (await ev('window.__tlAddOpen===true')) await clic('#prLive [data-addx]');
+  await clic('#prLive [data-add]');
+  await hasta(() => ev('document.querySelectorAll("#prLive [data-q]").length===4'), 4000, nombre + ' colchón');
+  await clic('#prLive [data-q="2"]');
+  const detCol = await ev('!!document.querySelector("#prLive details[data-tradedetail] summary")');
+  if (detCol && !(await ev('document.querySelector("#prLive details[data-tradedetail]").open'))) await clic('#prLive details[data-tradedetail] summary');
+  const txtCol = await ev('document.getElementById("prLive").innerText');
+  const espCol = promedioEsperado({ qty: 2, avg: 21000, sl: 21010, tp: 21080, addQty: 2, addPrice: 21020 });
+  for (const n of [px(espCol.avgExact), px(espCol.sl), px(espCol.tp)]) {
+    assert.ok(txtCol.includes(n), nombre + ' colchón no muestra ' + n + ' en: ' + txtCol.slice(0, 500));
+  }
+  out.colchon = { avg: px(espCol.avgExact), sl: px(espCol.sl), tp: px(espCol.tp) };
+  await clic('#prLive [data-addx]');
+  await ev('window.__demo.setPrice(20990)');
   // Dos promedios seguidos en la misma operación, con el SL y el TP de Evaluación.
   await ev('(()=>{const t=window.__demo.trade;t.qty=2;t.entry=21000;t.sl=20980;t.tpPrice=21040;window.__demo.posts.length=0;return true})()');
   await dormir(1100);
