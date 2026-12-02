@@ -494,8 +494,8 @@ try {
   setTimeout(oirSenal, 5000);
   setInterval(oirSenal, 1500);
 } catch (e) { console.log('algo: no arrancó; el motor sigue.', e && e.message); }
-// «Gex - Put/Call Walls»: calcula los niveles 0DTE a las horas de gex-walls.mjs, los pasa a un precio fijo de NQ
-// y los escribe en el estudio. Hasta el corte siguiente no se mueven con la vela.
+// «Gex - Put/Call Walls»: calcula los niveles 0DTE a las horas de gex-walls.mjs (el de las 09:30 va a las 09:25),
+// los pasa a un precio fijo de NQ y los escribe en el estudio. Hasta el corte siguiente no se mueven con la vela.
 // Con el panel de operar o un trade abierto no calcula ni aplica; lo pendiente corre al cerrarse.
 try {
   gexWalls = crearGexWalls({
@@ -520,7 +520,7 @@ try {
       try { return await Promise.race([E.evaluate(expresionAplicar(valores, { reparar: !!op.reparar, studyId })), sleep(20000).then(() => { throw new Error('tiempo agotado'); })]); }
       finally { try { E.close(); } catch {} }
     },
-    // Una lectura del gráfico por corte (NQ o MNQ). gex-walls la empareja con QQQ y SPY del mismo instante.
+    // Una lectura del gráfico por corte (NQ o MNQ). El ratio es la mediana de velas de 1 min ya cerradas y alineadas.
     precioNq: async () => {
       const E = await cdpEvaluator(9222);
       try { return await Promise.race([E.evaluate(expresionPrecioNq()), sleep(8000).then(() => { throw new Error('tiempo agotado'); })]); }
