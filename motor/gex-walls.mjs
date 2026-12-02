@@ -12,6 +12,8 @@
 // el atraso. Sin pares de ese minuto, el NQ sale de Yahoo NQ=F alineado, luego el print de CBOE, luego el ratio
 // anterior. Tampoco se usa el spot atrasado de CBOE (`current_price`, ~15 min; el `timestamp` del JSON es la hora
 // de publicación, no la del precio). Hasta el corte siguiente las líneas no se mueven con la vela.
+// «Fixed: ± points» se migra una sola vez: si el estudio tiene exactamente 20 (el default de 0.10.68–0.13.3) pasa a 9.
+// Otro valor no se toca. El flag queda en disco: un 20 puesto después a mano se respeta.
 // No envía órdenes.
 // Con el panel de operar abierto o un trade abierto no se escribe en el gráfico, ni al prender el ojo.
 // La descarga del corte y el recálculo del ojo sí corren a su hora y quedan guardados. Al cerrarse se aplica eso, sin volver a bajar.
@@ -128,6 +130,16 @@ export const INPUTS_NQ = [
   ['NQ: QQQ Top GEX 2', 'nqQqqTop2', 'in_58'],
   ['NQ: SPY Top GEX 2', 'nqSpyTop2', 'in_59'],
 ];
+// Ancho de la zona. El default viejo (0.10.68–0.13.3) era 20; el Pine nuevo arranca en 9.
+// in_20 es el id de «Fixed: ± points» en el orden original. Si el nombre está, se usa ese id.
+export const ANCHO_ZONA = { viejo: 20, nuevo: 9, nombre: 'Fixed: ± points', id: 'in_20' };
+export function decidirMigracionAncho(valor, migrado) {
+  if (migrado) return { migrar: false, marcar: true };
+  const n = Number(valor);
+  if (!Number.isFinite(n)) return { migrar: false, marcar: false };
+  if (Math.abs(n - ANCHO_ZONA.viejo) <= 0.005) return { migrar: true, marcar: true, anterior: n, nuevo: ANCHO_ZONA.nuevo };
+  return { migrar: false, marcar: true, anterior: n, nuevo: null };
+}
 
 const FMT = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -1087,6 +1099,73 @@ export function expresionAplicar(valores, { nombre = GEX_WALLS_NOMBRE, studyId =
   })()`;
 }
 
+// Lee «Fixed: ± points» y, si todavía no se migró y vale exactamente 20, lo deja en 9.
+// setInputValues recibe solo ese input. El resto del estudio no se escribe.
+export function expresionMigrarAncho({ migrado = false, nombre = GEX_WALLS_NOMBRE, studyId = '' } = {}) {
+  const job = JSON.stringify({
+    nombre,
+    studyId: String(studyId || ''),
+    migrado: !!migrado,
+    nombreInput: ANCHO_ZONA.nombre,
+    idRespaldo: ANCHO_ZONA.id,
+    viejo: ANCHO_ZONA.viejo,
+    nuevo: ANCHO_ZONA.nuevo,
+  });
+  return `(async function(){
+    var J=${job};
+    var api=window.TradingViewApi; if(!api||typeof api.activeChart!=='function') return {ok:false,motivo:'sin-tv'};
+    var c=null; try{ c=api.activeChart(); }catch(e){} if(!c) return {ok:false,motivo:'sin-tv'};
+    function buscar(){
+      var lista=[]; try{ lista=c.getAllStudies()||[]; }catch(e){}
+      var porNombre='';
+      for(var i=0;i<lista.length;i++){
+        var s=lista[i]||{};
+        var n=String(s.name||s.title||s.description||'').trim().toLowerCase();
+        if(J.studyId && String(s.id)===J.studyId) return String(s.id);
+        if(!porNombre && n===J.nombre.toLowerCase()) porNombre=String(s.id);
+      }
+      return porNombre;
+    }
+    var id=buscar(); if(!id) return {ok:false,motivo:'no está en el gráfico'};
+    var st=null; try{ st=c.getStudyById(id); }catch(e){}
+    if(!st||typeof st.getInputValues!=='function'||typeof st.setInputValues!=='function') return {ok:false,motivo:'sin inputs'};
+    var nombres={};
+    try{
+      var info=typeof st.getInputsInfo==='function'?st.getInputsInfo():[];
+      for(var k=0;k<info.length;k++){
+        var it=info[k]; if(!it) continue;
+        var nom='';
+        if(it.name&&String(it.name).trim()&&String(it.name).trim()!==String(it.id||'')) nom=String(it.name).trim();
+        else if(it.title&&String(it.title).trim()&&String(it.title).trim()!==String(it.id||'')) nom=String(it.title).trim();
+        if(nom&&!nombres[nom]) nombres[nom]=it.id;
+      }
+    }catch(e2){}
+    var actual=st.getInputValues()||[];
+    function esta(x){ for(var e=0;e<actual.length;e++){ if(String(actual[e].id)===String(x)) return true; } return false; }
+    var idIn=nombres[J.nombreInput]||'';
+    if(!idIn||!esta(idIn)) idIn=(J.idRespaldo&&esta(J.idRespaldo))?J.idRespaldo:'';
+    if(!idIn) return {ok:false,motivo:'sin ancho'};
+    var valor=null, hay=false;
+    for(var i=0;i<actual.length;i++){ if(String(actual[i].id)===String(idIn)){ valor=actual[i].value; hay=true; break; } }
+    if(!hay) return {ok:false,motivo:'sin ancho'};
+    if(J.migrado) return {ok:true,migrado:true,valor:valor,escrito:false,id:String(idIn)};
+    var n=Number(valor);
+    if(!(isFinite(n)&&Math.abs(n-J.viejo)<=0.005)) return {ok:true,valor:valor,escrito:false,visto:true,id:String(idIn)};
+    st.setInputValues([{id:idIn,value:J.nuevo}]);
+    var bien=false;
+    for(var w=0;w<5;w++){
+      await new Promise(function(r){ setTimeout(r,50); });
+      var despues=[]; try{ despues=(st.getInputValues&&st.getInputValues())||[]; }catch(e3){ despues=[]; }
+      for(var b=0;b<despues.length;b++){
+        if(String(despues[b].id)===String(idIn)&&Math.abs(Number(despues[b].value)-J.nuevo)<=0.005) bien=true;
+      }
+      if(bien) break;
+    }
+    if(!bien) return {ok:false,motivo:'no se confirmó el ancho',valor:valor,escrito:false,id:String(idIn)};
+    return {ok:true,valor:valor,anterior:n,nuevo:J.nuevo,escrito:true,id:String(idIn)};
+  })()`;
+}
+
 // Precio y velas del gráfico activo, una lectura por corte. El futuro ya cotiza en pre-market (antes de las 9:30).
 // Solo NQ o MNQ: el precio es el mismo. Otro símbolo no se usa, para no clavar los muros en un mercado distinto.
 // Las velas son las mismas filas de 1 min que ya lee la granja (tiempo en value[0], cierre en value[4]).
@@ -1174,6 +1253,22 @@ export function lineaWalls(r) {
 }
 
 const GUARDADO = 'gex-niveles.json';
+const ANCHO_FLAG = 'gex-ancho-zona.json';
+function leerAnchoMigrado(dir) {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(dir, ANCHO_FLAG), 'utf8'));
+    return !!(j && j.migrado === true);
+  } catch { return false; }
+}
+function guardarAnchoMigrado(dir, extra) {
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = path.join(dir, `${ANCHO_FLAG}.tmp-${process.pid}`);
+    fs.writeFileSync(tmp, JSON.stringify({ migrado: true, ...(extra || {}) }));
+    fs.renameSync(tmp, path.join(dir, ANCHO_FLAG));
+    return true;
+  } catch { return false; }
+}
 function leerGuardado(dir) {
   try {
     const j = JSON.parse(fs.readFileSync(path.join(dir, GUARDADO), 'utf8'));
@@ -1286,6 +1381,7 @@ export function crearGexWalls(opts = {}) {
   let falloMsg = '';
   let aplicacionPendiente = false; // el corte ya se descargó; falta escribirlo porque el panel o un trade estaba abierto
   let mostradoAlPrender = false; // lo guardado, al prender el ojo, se escribe una sola vez y nunca con el panel abierto
+  let anchoMigrado = leerAnchoMigrado(opts.dir);
   const causasAvisadas = new Set();
   let ultimaLinea = '';
 
@@ -1436,6 +1532,27 @@ export function crearGexWalls(opts = {}) {
     return { ok: true };
   }
 
+  // Una sola vez por instalación: el 20 viejo de la zona pasa a 9. Con el panel abierto no se escribe.
+  async function migrarAnchoSiToca() {
+    if (anchoMigrado || !opts.migrarAncho || bloqueado()) return;
+    let r;
+    try { r = await opts.migrarAncho({ migrado: false }); }
+    catch { return; }
+    if (!r || r.ok === false) return;
+    const t = ahora();
+    const iso = new Date(t).toISOString();
+    if (r.escrito) {
+      if (!guardarAnchoMigrado(opts.dir, { anterior: r.anterior, nuevo: r.nuevo, at: iso })) return;
+      anchoMigrado = true;
+      anotar(opts.dir, `${iso} walls ancho de zona ${r.anterior} → ${r.nuevo}`);
+      return;
+    }
+    if (r.visto && Number.isFinite(Number(r.valor))) {
+      if (!guardarAnchoMigrado(opts.dir, { anterior: Number(r.valor), nuevo: null, at: iso })) return;
+      anchoMigrado = true;
+    }
+  }
+
   async function correr() {
     if (ocupado) {
       const t = ahora();
@@ -1445,6 +1562,7 @@ export function crearGexWalls(opts = {}) {
     }
     ocupado = true;
     try {
+      await migrarAnchoSiToca();
       const t = ahora();
       const turno = turnoActual(t, horas);
       const iso = new Date(t).toISOString();

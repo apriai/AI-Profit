@@ -7,7 +7,7 @@ import { colchon, colchonHooks, CFG as colchonCFG, readAccounts, buildReport, co
 import { attachReporte } from './tv-reporte.mjs';
 import { fijarResumenTv, resumenTvActivo } from './resumen-tv.mjs';
 import { attachGex } from './gex.mjs';
-import { crearGexWalls, expresionAplicar, expresionPrecioNq, GEX_WALLS_NOMBRE } from './gex-walls.mjs';
+import { crearGexWalls, expresionAplicar, expresionMigrarAncho, expresionPrecioNq, GEX_WALLS_NOMBRE } from './gex-walls.mjs';
 import { crearPaqueteLogs } from './descargar-logs.mjs';
 import { createVistaPrevia } from './tv-vista-previa.mjs';
 import { estrategiasPropias } from './estrategias-propias.mjs';
@@ -518,6 +518,17 @@ try {
         studyId = (a && a.studyId) || '';
       } catch { /* sin estado: se busca por nombre */ }
       try { return await Promise.race([E.evaluate(expresionAplicar(valores, { reparar: !!op.reparar, studyId })), sleep(20000).then(() => { throw new Error('tiempo agotado'); })]); }
+      finally { try { E.close(); } catch {} }
+    },
+    // «Fixed: ± points»: si el estudio tiene el 20 viejo, pasa a 9 una sola vez. Otro valor no se toca.
+    migrarAncho: async ({ migrado } = {}) => {
+      const E = await cdpEvaluator(9222);
+      let studyId = '';
+      try {
+        const a = (algoTv.estado().algos || []).find(x => String(x.nombre) === GEX_WALLS_NOMBRE);
+        studyId = (a && a.studyId) || '';
+      } catch { /* sin estado: se busca por nombre */ }
+      try { return await Promise.race([E.evaluate(expresionMigrarAncho({ migrado: !!migrado, studyId })), sleep(8000).then(() => { throw new Error('tiempo agotado'); })]); }
       finally { try { E.close(); } catch {} }
     },
     // Una lectura del gráfico por corte (NQ o MNQ). Cada vela cerrada se divide por el ETF del mismo minuto; si el chart va atrasado no se usa el ETF de ahora. Sin pares, el NQ sale de Yahoo.

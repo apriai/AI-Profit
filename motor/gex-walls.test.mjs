@@ -6,6 +6,7 @@ import vm from 'node:vm';
 import { instanteExpira } from './gex.mjs';
 import {
   GEX_WALLS_NOMBRE, HORAS_ET, CABECERAS, URLS, URLS_COTIZ, gammaBS, gexDe, contratos0dte, nivelesEtf, zeroGamma, aNq,
+  ANCHO_ZONA, decidirMigracionAncho, expresionMigrarAncho,
   valoresInputs, turnoActual, diaDeMercado, expresionAplicar, expresionPrecioNq, crearGexWalls, lineaWalls,
   proximoVencimiento, R, horasEntre, horasParedes, HORARIO, CORTE_APERTURA, CORTES_EXTRA, INPUTS, INPUTS_BASE, INPUTS_NQ, preciosNqFijos,
   UMBRAL_TOP2, BIT_TOP2, evaluarTop2, textoTop5, registroTop5,
@@ -499,6 +500,7 @@ assert.match(server, /GEX_WALLS_NOMBRE/);
 assert.match(server, /gexWalls\.prender\(\)/);
 assert.match(server, /precioNq:/);
 assert.match(server, /expresionPrecioNq\(\)/);
+assert.match(server, /expresionMigrarAncho\(/);
 assert.match(server, /alReemplazar/);
 assert.match(server, /olvidarAplicado\(\)/);
 assert.match(server, /r\.saltado !== 'ocupado'/);
@@ -2675,6 +2677,142 @@ function velasFijas(ahora, n, nq, etf) {
   assert.match(ladoHueco.aviso, /sin pares del mismo minuto/);
   assert.match(ladoHueco.aviso, /NQ Yahoo/);
   assert.match(ladoHueco.aviso, /09:57–09:59 ET/);
+}
+
+// «Fixed: ± points»: el 20 viejo pasa a 9 una sola vez. Otro valor, o un 20 puesto después, se queda.
+{
+  assert.deepEqual(ANCHO_ZONA, { viejo: 20, nuevo: 9, nombre: 'Fixed: ± points', id: 'in_20' });
+  assert.equal(decidirMigracionAncho(20, false).migrar, true);
+  assert.equal(decidirMigracionAncho(20, false).nuevo, 9);
+  assert.equal(decidirMigracionAncho(15, false).migrar, false);
+  assert.equal(decidirMigracionAncho(15, false).marcar, true);
+  assert.equal(decidirMigracionAncho(9, false).migrar, false);
+  assert.equal(decidirMigracionAncho(20.25, false).migrar, false);
+  assert.equal(decidirMigracionAncho(20, true).migrar, false);
+  const srcAncho = expresionMigrarAncho();
+  assert.match(srcAncho, /setInputValues\(\[\{id:idIn,value:J\.nuevo\}\]\)/);
+  assert.doesNotMatch(srcAncho, /placeOrder|closePosition|setSymbol|createShape/);
+
+  const tvAncho = (valor, { info = true, idAncho = 'in_20' } = {}) => {
+    const ins = [
+      { id: 'in_0', name: 'Mode', type: 'string', value: 'Live ratio' },
+      { id: 'in_1', name: 'QQQ Call Wall', type: 'float', value: 650 },
+      { id: idAncho, name: 'Fixed: ± points', type: 'float', value: valor },
+      { id: 'in_21', name: 'QQQ strike spacing ($)', type: 'float', value: 1 },
+    ];
+    const escrituras = [];
+    const st = {
+      getInputValues: () => ins.map(x => ({ id: x.id, value: x.value })),
+      setInputValues: (a) => {
+        escrituras.push(JSON.parse(JSON.stringify(a)));
+        for (const c of a) {
+          const row = ins.find(x => x.id === c.id);
+          if (row) row.value = c.value;
+        }
+      },
+    };
+    if (info) st.getInputsInfo = () => ins.map(x => ({ id: x.id, name: x.name, type: x.type }));
+    return { ins, escrituras, api: { activeChart: () => ({ getAllStudies: () => [{ id: 's1', name: GEX_WALLS_NOMBRE }], getStudyById: () => st }) } };
+  };
+  const correrAncho = (tv, opts) => vm.runInNewContext(expresionMigrarAncho(opts), {
+    window: { TradingViewApi: tv.api }, setTimeout: (f) => f(), Promise, Object, Number, String, isFinite, Math,
+  });
+  const anchoDe = (tv) => tv.ins.find(x => x.name === 'Fixed: ± points').value;
+  const de20 = tvAncho(20);
+  const r20 = await correrAncho(de20);
+  assert.equal(r20.ok, true, JSON.stringify(r20));
+  assert.equal(r20.escrito, true);
+  assert.equal(r20.anterior, 20);
+  assert.equal(r20.nuevo, 9);
+  assert.equal(r20.id, 'in_20');
+  assert.equal(anchoDe(de20), 9);
+  assert.deepEqual(de20.escrituras, [[{ id: 'in_20', value: 9 }]]);
+  assert.equal(de20.ins.find(x => x.name === 'QQQ Call Wall').value, 650);
+  assert.equal(de20.ins.find(x => x.name === 'QQQ strike spacing ($)').value, 1);
+  const de15 = tvAncho(15);
+  const r15 = await correrAncho(de15);
+  assert.equal(r15.escrito, false);
+  assert.equal(anchoDe(de15), 15);
+  assert.equal(de15.escrituras.length, 0);
+  const de9 = tvAncho(9);
+  assert.equal((await correrAncho(de9)).escrito, false);
+  assert.equal(anchoDe(de9), 9);
+  assert.equal(de9.escrituras.length, 0);
+  const ya = tvAncho(20);
+  assert.equal((await correrAncho(ya, { migrado: true })).escrito, false);
+  assert.equal(anchoDe(ya), 20);
+  assert.equal(ya.escrituras.length, 0);
+  const porNombre = tvAncho(20, { idAncho: 'in_77' });
+  const rNom = await correrAncho(porNombre);
+  assert.equal(rNom.id, 'in_77');
+  assert.deepEqual(porNombre.escrituras, [[{ id: 'in_77', value: 9 }]]);
+  const sinInfo = tvAncho(20, { info: false });
+  assert.equal((await correrAncho(sinInfo)).id, 'in_20');
+  assert.equal(anchoDe(sinInfo), 9);
+
+  const armar = (dir, migrarAncho, bloqueado = () => false) => crearGexWalls({
+    dir,
+    ahora: () => Date.parse('2026-11-26T15:00:00Z'),
+    bloqueado,
+    migrarAncho,
+    bajar: async () => { throw new Error('no'); },
+    aplicar: async () => ({ ok: true }),
+  });
+  const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-ancho-'));
+  let valor = 20;
+  let llamadas = 0;
+  const migrar = async () => {
+    llamadas++;
+    if (valor === 20) {
+      const anterior = valor;
+      valor = 9;
+      return { ok: true, escrito: true, anterior, nuevo: 9, valor: anterior };
+    }
+    return { ok: true, escrito: false, visto: true, valor };
+  };
+  await armar(dirA, migrar).correr();
+  assert.equal(valor, 9);
+  assert.equal(llamadas, 1);
+  assert.match(fs.readFileSync(path.join(dirA, 'gex.log'), 'utf8'), /ancho de zona 20 → 9/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dirA, 'gex-ancho-zona.json'), 'utf8')).migrado, true);
+  await armar(dirA, migrar).correr();
+  assert.equal(llamadas, 1, 'al reiniciar no se vuelve a migrar');
+  assert.equal(valor, 9);
+  valor = 20;
+  await armar(dirA, migrar).correr();
+  assert.equal(valor, 20, 'un 20 puesto después de migrar se respeta');
+  assert.equal(llamadas, 1);
+  assert.equal(fs.readFileSync(path.join(dirA, 'gex.log'), 'utf8').split('ancho de zona').length - 1, 1);
+
+  const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-ancho15-'));
+  let v15 = 15;
+  let c15 = 0;
+  const migrar15 = async () => { c15++; return { ok: true, escrito: false, visto: true, valor: v15 }; };
+  await armar(dirB, migrar15).correr();
+  assert.equal(v15, 15);
+  assert.equal(c15, 1);
+  assert.doesNotMatch(fs.readFileSync(path.join(dirB, 'gex.log'), 'utf8'), /ancho de zona/);
+  v15 = 20;
+  await armar(dirB, migrar15).correr();
+  assert.equal(v15, 20);
+  assert.equal(c15, 1);
+
+  const dirC = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-ancho9-'));
+  let v9 = 9;
+  const migrar9 = async () => ({ ok: true, escrito: false, visto: true, valor: v9 });
+  await armar(dirC, migrar9).correr();
+  assert.equal(v9, 9);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dirC, 'gex-ancho-zona.json'), 'utf8')).anterior, 9);
+
+  let panel = true;
+  let cPanel = 0;
+  const dirP = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-ancho-panel-'));
+  const gPanel = armar(dirP, async () => { cPanel++; return { ok: true, escrito: true, anterior: 20, nuevo: 9 }; }, () => panel);
+  await gPanel.correr();
+  assert.equal(cPanel, 0, 'con el panel abierto no se escribe el ancho');
+  panel = false;
+  await gPanel.correr();
+  assert.equal(cPanel, 1);
 }
 
 console.log('gex-walls ok');
