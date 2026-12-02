@@ -520,7 +520,7 @@ try {
       try { return await Promise.race([E.evaluate(expresionAplicar(valores, { reparar: !!op.reparar, studyId })), sleep(20000).then(() => { throw new Error('tiempo agotado'); })]); }
       finally { try { E.close(); } catch {} }
     },
-    // Una lectura del gráfico por corte (NQ o MNQ): precio y las velas de 1 min. El ratio es la mediana de las 3 últimas cerradas. Si el gráfico no está, el NQ sale de Yahoo.
+    // Una lectura del gráfico por corte (NQ o MNQ). Cada vela cerrada se divide por el ETF del mismo minuto; si el chart va atrasado no se usa el ETF de ahora. Sin pares, el NQ sale de Yahoo.
     precioNq: async () => {
       const E = await cdpEvaluator(9222);
       try { return await Promise.race([E.evaluate(expresionPrecioNq()), sleep(8000).then(() => { throw new Error('tiempo agotado'); })]); }

@@ -7,11 +7,11 @@
 // La granja calcula de 8:00 a 16:00 ET (HORAS_ET; más una vez al arrancar). El corte de las 09:30 va a las 09:25
 // y se añade uno a las 09:45. En cada corte lee una vez el precio del gráfico (NQ o MNQ) y pasa los strikes a un
 // precio fijo de NQ («Fixed NQ levels»). El ratio NQ/QQQ y NQ/SPY es la mediana de las últimas 3 velas de 1 minuto
-// ya cerradas del NQ del gráfico (las mismas filas que lee la granja), alineadas con el ETF en el mismo minuto.
-// Si el gráfico no está (TradingView cerrado o sin velas de 1 min), el NQ sale de Yahoo NQ=F y queda anotado.
-// No parte el NQ vivo entre un QQQ o SPY que puede ir hasta VENTANA_VIVO_MS atrás, ni entre el spot atrasado de
-// CBOE (`current_price`, ~15 min; el `timestamp` del JSON es la hora de publicación, no la del precio). Hasta el
-// corte siguiente las líneas no se mueven con la vela.
+// ya cerradas del NQ del gráfico, cada una dividida por el QQQ o SPY del mismo minuto. El gráfico gratis marca
+// NQ ~10 min atrasado y el ETF en vivo: no se parte ese NQ contra el ETF de ahora. El registro dice el minuto y
+// el atraso. Sin pares de ese minuto, el NQ sale de Yahoo NQ=F alineado, luego el print de CBOE, luego el ratio
+// anterior. Tampoco se usa el spot atrasado de CBOE (`current_price`, ~15 min; el `timestamp` del JSON es la hora
+// de publicación, no la del precio). Hasta el corte siguiente las líneas no se mueven con la vela.
 // No envía órdenes.
 // Con el panel de operar abierto o un trade abierto no se escribe en el gráfico, ni al prender el ojo.
 // La descarga del corte y el recálculo del ojo sí corren a su hora y quedan guardados. Al cerrarse se aplica eso, sin volver a bajar.
@@ -54,9 +54,9 @@ export const URLS = {
   QQQ: 'https://cdn-api.cboe.com/api/global/delayed_quotes/options/QQQ.json',
   SPY: 'https://cdn-api.cboe.com/api/global/delayed_quotes/options/SPY.json',
 };
-// Cotización sincronizada, sin clave. El NQ del ratio sale de las velas de 1 minuto del gráfico. Yahoo NQ=F
-// (va ~10 min atrás) solo respalda si el gráfico no está. QQQ y SPY siguen en Yahoo, en el mismo minuto.
-// Un precio suelto «en vivo» puede ir hasta VENTANA_VIVO_MS atrás: no se parte el NQ del gráfico con ese precio.
+// Cotización sincronizada, sin clave. QQQ y SPY salen de Yahoo, vela de 1 minuto. El NQ sale del gráfico
+// (su timestamp real, atrasado o no) y se divide por el ETF de ese mismo minuto. Yahoo NQ=F solo respalda
+// si el gráfico no está o no comparte minuto con el ETF. Un precio suelto no entra en el ratio.
 export const URLS_COTIZ = {
   NQ: 'https://query1.finance.yahoo.com/v8/finance/chart/NQ%3DF?interval=1m&range=1d&includePrePost=true',
   QQQ: 'https://query1.finance.yahoo.com/v8/finance/chart/QQQ?interval=1m&range=1d&includePrePost=true',
@@ -664,8 +664,35 @@ function ladoDeVelas(pares, fuente, aviso) {
     velas: pares.length,
     desdeMs: pares[pares.length - 1].min,
     hastaMs: pares[0].min,
-    aviso: aviso || '',
+    aviso: [aviso, `${minutoET(pares[pares.length - 1].min)}–${minutoET(pares[0].min)} ET`].filter(Boolean).join(' · '),
   };
+}
+function minutoDe(ms) { return Math.floor(Number(ms) / 60000) * 60000; }
+function minutoET(ms) {
+  const p = partesET(ms);
+  return `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+}
+function extremoMinutos(barras) {
+  let max = 0;
+  for (const b of barras || []) {
+    if (!(b && b.timeMs > 0)) continue;
+    const min = minutoDe(b.timeMs);
+    if (min > max) max = min;
+  }
+  return max;
+}
+// Minutos entre el reloj del corte y la vela más nueva del gráfico (la que todavía está abierta en ese feed).
+// 0 o 1: tiempo real. 10: el NQ gratis de TradingView.
+export function atrasoChartMin(barras, ahora) {
+  const t = Number(ahora);
+  const ultima = extremoMinutos(barras);
+  if (!Number.isFinite(t) || !ultima) return null;
+  return Math.round((minutoDe(t) - ultima) / 60000);
+}
+function textoAtraso(minutos) {
+  if (minutos == null) return 'NQ chart';
+  if (minutos <= 1) return 'NQ chart en vivo';
+  return `NQ chart ${minutos} min atrasado`;
 }
 function esMarcoUnMinuto(barras) {
   const mins = [];
@@ -682,11 +709,14 @@ function esMarcoUnMinuto(barras) {
 }
 function cerradasNq(barras, ahora) {
   const t = Number(ahora);
-  const minutoActual = Number.isFinite(t) ? Math.floor(t / 60000) * 60000 : Infinity;
+  const minutoActual = Number.isFinite(t) ? minutoDe(t) : Infinity;
+  // La vela más nueva del feed es la abierta, también cuando el feed va atrasado.
+  const abierto = extremoMinutos(barras);
   const out = [];
   for (const b of barras || []) {
     if (!(b && b.precio > 0) || !(b.timeMs > 0)) continue;
-    if (Math.floor(b.timeMs / 60000) * 60000 >= minutoActual) continue;
+    const min = minutoDe(b.timeMs);
+    if (min >= minutoActual || (abierto && min >= abierto)) continue;
     out.push({ timeMs: b.timeMs, precio: b.precio });
   }
   return out;
@@ -706,21 +736,25 @@ export function barrasNqDelCorte({ chart, yahooNq, ahora } = {}) {
   if (!res && !esMarcoUnMinuto(barras)) return yahooDe('el gráfico no está en 1 minuto');
   const cerradas = cerradasNq(barras, ahora);
   if (!cerradas.length) return yahooDe('el gráfico no trae velas de 1 minuto cerradas');
-  return { barras: cerradas, origen: 'chart', aviso: 'NQ gráfico' };
+  return { barras: cerradas, origen: 'chart', aviso: textoAtraso(atrasoChartMin(barras, ahora)), atrasoMin: atrasoChartMin(barras, ahora) };
 }
-// Un lado (QQQ o SPY). Nunca devuelve el NQ vivo partido por un ETF suelto, aunque ese ETF
-// tenga menos de VENTANA_VIVO_MS. El 2 dic 2026 ese par movió los muros entre PCs.
-// 1) Mediana de las últimas 3 velas de 1 min cerradas y alineadas (NQ del gráfico, o Yahoo si faltó).
+// Un lado (QQQ o SPY). Cada vela de NQ se divide por el ETF del mismo minuto, nunca por el precio de ahora.
+// El 2 dic 2026 un NQ vivo partido por un ETF suelto movió los muros entre PCs.
+// 1) Mediana de las últimas 3 velas de 1 min cerradas del gráfico, alineadas con el ETF de ese minuto.
 // 2) Si hay menos de 3 pero al menos una, la mediana de esas (queda anotado).
-// 3) Spot de CBOE + vela de NQ del mismo origen, en el minuto de last_trade_time.
-// 4) El ratio anterior, si no hay velas.
-export function resolverLado({ nqVivo, ahora, yahooNq, yahooEtf, barrasNq, avisoNq, cboeSpot, cboeTimeMs, ratioPrevio, ventanaMs = VENTANA_VIVO_MS, topeMs = TOPE_ATRASO_MS } = {}) {
+// 3) Sin ningún par del mismo minuto: velas de Yahoo NQ=F alineadas, luego el print de CBOE, luego el ratio anterior.
+export function resolverLado({ nqVivo, ahora, yahooNq, yahooEtf, barrasNq, avisoNq, origenNq, cboeSpot, cboeTimeMs, ratioPrevio, ventanaMs = VENTANA_VIVO_MS, topeMs = TOPE_ATRASO_MS } = {}) {
   const t = Number(ahora);
   const etf = yahooEtf || null;
   const vivoDisponible = !!(nqVivo > 0 && etf && etf.precio > 0 && etf.timeMs > 0 && Number.isFinite(t) && Math.abs(etf.timeMs - t) <= ventanaMs);
-  const barras = Array.isArray(barrasNq) ? barrasNq : (yahooNq && yahooNq.barras);
-  const pares = velasAlineadas(barras, etf && etf.barras, t, topeMs);
-  const avisoN = avisoNq || '';
+  let barras = Array.isArray(barrasNq) ? barrasNq : (yahooNq && yahooNq.barras);
+  let avisoN = avisoNq || '';
+  let pares = velasAlineadas(barras, etf && etf.barras, t, topeMs);
+  if (origenNq === 'chart' && pares.length === 0) {
+    avisoN = [avisoN, 'sin pares del mismo minuto', 'NQ Yahoo'].filter(Boolean).join('; ');
+    barras = (yahooNq && yahooNq.barras) || [];
+    pares = velasAlineadas(barras, etf && etf.barras, t, topeMs);
+  }
   const unir = (resto) => [avisoN, resto].filter(Boolean).join('; ');
   if (pares.length >= VELAS_RATIO_MIN) return ladoDeVelas(pares, 'mediana', avisoN);
   const avisoPocas = `pocas velas alineadas (${pares.length} de ${VELAS_RATIO_MIN})${vivoDisponible ? '; no uso el precio vivo' : ''}`;
@@ -1348,7 +1382,7 @@ export function crearGexWalls(opts = {}) {
     return { res, aplicarMs, linea, cambio, ok: !!(res && res.ok) };
   }
 
-  // Una lectura de NQ por corte. Las 3 velas salen del gráfico; Yahoo NQ=F solo si el chart no está.
+  // Una lectura de NQ por corte. Cada vela cerrada se divide por el ETF de su minuto. Yahoo NQ=F solo si no hay pares.
   // Si no hay velas ni un ratio anterior, no se marca el turno: no se parte el NQ vivo entre un ETF atrasado.
   async function fijarNq(r) {
     if (!opts.precioNq) return { ok: true };
@@ -1378,12 +1412,12 @@ export function crearGexWalls(opts = {}) {
     const previos = ultimo && ultimo.valores;
     const qqq = resolverLado({
       nqVivo: px, ahora: t, yahooNq: cotiz && cotiz.nq, yahooEtf: cotiz && cotiz.qqq,
-      barrasNq: elegido.barras, avisoNq: elegido.aviso,
+      barrasNq: elegido.barras, avisoNq: elegido.aviso, origenNq: elegido.origen,
       cboeSpot: r.qqq && r.qqq.spot, cboeTimeMs: r.qqq && r.qqq.cboeMs, ratioPrevio: ratioPrevio.qqq,
     });
     const spy = resolverLado({
       nqVivo: px, ahora: t, yahooNq: cotiz && cotiz.nq, yahooEtf: cotiz && cotiz.spy,
-      barrasNq: elegido.barras, avisoNq: elegido.aviso,
+      barrasNq: elegido.barras, avisoNq: elegido.aviso, origenNq: elegido.origen,
       cboeSpot: r.spy && r.spy.spot, cboeTimeMs: r.spy && r.spy.cboeMs, ratioPrevio: ratioPrevio.spy,
     });
     r.ratio = { qqq, spy, error: cotizError };
