@@ -157,13 +157,22 @@ if (!chrome) {
   process.exit(0);
 }
 
+function volcarGit(dest) {
+  const fd = fs.openSync(dest, 'w');
+  const r = spawnSync('git', ['-C', repo, 'show', 'v0.13.14:motor/Granja-de-Cuentas-v2.html'], { stdio: ['ignore', fd, 'pipe'] });
+  fs.closeSync(fd);
+  return r.status === 0 && fs.statSync(dest).size > 100000;
+}
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'numeros-granja-'));
 const viejaPath = path.join(tmp, 'fuente-0.13.14.html');
-{
-  const fd = fs.openSync(viejaPath, 'w');
-  const r = spawnSync('git', ['-C', repo, 'show', 'v0.13.14:motor/Granja-de-Cuentas-v2.html'], { stdio: ['ignore', fd, 'inherit'] });
-  fs.closeSync(fd);
-  if (r.status !== 0) throw new Error('No pude leer v0.13.14');
+if (!volcarGit(viejaPath)) {
+  spawnSync('git', ['-C', repo, 'fetch', '--depth=1', 'origin', 'tag', 'v0.13.14'], { stdio: 'ignore' });
+}
+if (!volcarGit(viejaPath)) {
+  const baja = spawnSync('curl', ['-fsSL', 'https://raw.githubusercontent.com/apriai/AI-Profit/v0.13.14/motor/Granja-de-Cuentas-v2.html', '-o', viejaPath], { encoding: 'utf8' });
+  if (baja.status !== 0 || !fs.existsSync(viejaPath) || fs.statSync(viejaPath).size < 100000) {
+    throw new Error('No pude leer v0.13.14' + (baja.stderr ? ': ' + baja.stderr : ''));
+  }
 }
 const vieja = fs.readFileSync(viejaPath, 'utf8');
 const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--remote-debugging-port=0', '--user-data-dir=' + path.join(tmp, 'perfil'), '--window-size=1400,1000', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
