@@ -12,7 +12,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [0.13.19] — 2026-12-02
 ### Arreglado
-- **La × de una estrategia propia ya no se pierde cuando la granja refresca las cuentas.** Con el panel abierto, cada 30 segundos se vuelven a leer las cuentas y se rearma la tarjeta. Ese rearmado cerraba el menú. Si el clic de la × caía ahí, el botón ya no estaba: no salía la confirmación y la estrategia no se borraba. El refresco ahora espera a que el menú se cierre. Elegir, borrar y el aspecto del recuadro siguen igual: la × pide confirmación y usa el mismo `DELETE /api/estrategias-propias`.
+- **La × de una estrategia propia solo quita esa estrategia de la lista.** No cierra el panel, no cierra el menú ni el cuadro de Estrategia propia, y no rearma la tarjeta. Si la borrada era la elegida, queda Evaluación y se guarda esa elección. Si no lo era, la elección no cambia. Sigue pidiendo confirmación y usa el mismo `DELETE /api/estrategias-propias`. El refresco de cuentas, cada 30 segundos, espera a que el menú o ese cuadro se cierren, para no comerse el clic.
 ## [0.13.18] — 2026-12-02
 ### Arreglado
 - **El selector de estrategia del panel vuelve a cambiar la estrategia.** Desde 0.13.15 el menú se cuelga del documento, fuera de la tarjeta. Un clic en una opción (también Fast Breakeven, una estrategia propia o la × de borrarla) lo tomaba el cierre de «clic afuera» y llamaba a `setPhase("off")`, que destruía el menú antes de que corriera el clic. El panel se cerraba y la estrategia no cambiaba. Ahora ese cierre ignora el menú, y el menú no deja pasar el pointerdown. La lista de Estrategia propia ya elegía bien; el desplegable queda en el mismo camino.
