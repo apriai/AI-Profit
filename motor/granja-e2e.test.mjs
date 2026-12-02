@@ -30,6 +30,7 @@ const nodo = [
   'listo-hoy.test.mjs',
   'trades-dia.test.mjs',
   'eventos-ventana.test.mjs',
+  '../instalador/preparar.test.mjs',
 ];
 const clic = [
   'estrategia-selector.test.mjs',

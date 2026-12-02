@@ -16,6 +16,7 @@ on:
       - "motor/estrategias-propias.mjs"
       - "motor/descargar-logs.mjs"
       - "motor/tradinglink.mjs"
+      - "motor/trades-dia.mjs"
       - ".github/workflows/instalador-mac.yml"
       - "VERSION"
       - "assets/abrir-granja-icon.icns"

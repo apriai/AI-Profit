@@ -27,6 +27,7 @@ const debe = [
   'motor/rutas-api.mjs',
   'motor/ajustar-profito.mjs',
   'motor/eventos-ventana.mjs',
+  'motor/trades-dia.mjs',
   'acceso/profito-estado.mjs',
   'acceso/aviso-actualizacion.mjs',
   'acceso/aviso-actualizacion.ps1',
