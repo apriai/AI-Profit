@@ -40,6 +40,11 @@ const PROPIA_INICIAL = {
 };
 
 const mockSrc = `(function(){
+  var _setInterval = window.setInterval;
+  window.setInterval = function (fn, ms) {
+    if (ms === 30000 && location.hash.indexOf("acelera-refresco") >= 0 && String(fn).indexOf("loadAccs") >= 0) ms = 250;
+    return _setInterval.call(window, fn, ms);
+  };
   var serie = ${JSON.stringify(SERIE)};
   var propias = [${JSON.stringify(PROPIA_INICIAL)}];
   function todas(){ return serie.concat(propias); }
@@ -563,6 +568,28 @@ try {
     await clicHasta('#prLive [data-stop]', 'window.__demo.posts.some(p=>p.url==="/api/colchon/stop")', 'Cerrar operación');
     const stops = await ev('window.__demo.posts.filter(p=>p.url==="/api/colchon/stop")');
     assert.deepEqual(stops, [{ url: '/api/colchon/stop', body: { flatten: true } }]);
+  });
+
+  await prueba('el refresco de cuentas no cierra el menú ni se come el clic de la ×', async () => {
+    await cdp('Page.navigate', { url: pathToFileURL(htmlPath).href + '#acelera-refresco' });
+    await hasta(() => ev('!!document.getElementById("botToggle") && !!window.__prueba && !!window.__tlPropia'), 120000, 'la página del refresco');
+    await elegirMenu(PROPIA_INICIAL);
+    await menuAbierto();
+    let cierres = 0;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 1600) {
+      const abierto = await ev('!!(document.getElementById("tlStrDropMenu")&&!document.getElementById("tlStrDropMenu").hidden&&document.querySelector(' + JSON.stringify('#tlStrDropMenu [data-id="' + PROPIA_INICIAL.id + '"] [data-del]') + '))');
+      if (!abierto) cierres++;
+      await dormir(40);
+    }
+    assert.equal(cierres, 0, 'el refresco de cuentas cerró el menú mientras estaba abierto');
+    const nAntes = await ev('window.__selPosts.filter(p=>p.method==="DELETE").length');
+    await clic('#tlStrDropMenu [data-id="' + PROPIA_INICIAL.id + '"] [data-del]');
+    await hasta(async () => (await ev('window.__selPosts.filter(p=>p.method==="DELETE").length')) > nAntes, 4000, 'la × no llamó a borrar durante el refresco');
+    await hasta(async () => {
+      const st = await estado();
+      return st.phase === 'choose' && st.lab === 'Evaluación';
+    }, 4000, 'al borrar durante el refresco no quedó Evaluación');
   });
 
   if (errores.length) throw new Error('errores de JavaScript:\n' + errores.join('\n'));
