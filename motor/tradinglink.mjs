@@ -21,7 +21,7 @@ import { anotarPuntos, cerrarSesion, cierreDesdeEjecuciones, roundTrips } from '
 import { leerEventosDesde, inicioDiaFarm } from './eventos-ventana.mjs';
 import { crearAlgoTv } from './pine-algo.mjs';
 import { manejar } from './rutas-api.mjs';
-import { leerStore, registroNuevaEval, pnlDiaCuenta, netoDeHistorial, lineaSinCoincidencia, tradesHistorial, corregirInicioProvisional, inicioCuentaNueva, granjaConHistoria, huellaPrevia, FUENTE_CUENTA_NUEVA } from './sesion-saldo.mjs';
+import { leerStore, registroNuevaEval, pnlDiaEnVivo, netoDeHistorial, lineaSinCoincidencia, tradesHistorial, corregirInicioProvisional, inicioCuentaNueva, granjaConHistoria, huellaPrevia, FUENTE_CUENTA_NUEVA } from './sesion-saldo.mjs';
 const DIR = dataDir();
 console.log('datos:', DIR);
 const TV = TV_CLI;
@@ -232,7 +232,13 @@ function netoSesionGuardado(dia, id) {
   return r.neto;
 }
 function pnlDelDia(id, balance, inicioLectura) {
-  return pnlDiaCuenta(netoSesionGuardado(tradingDay(), id), balance, inicioLectura);
+  const s = sod.accounts[id];
+  return pnlDiaEnVivo({
+    netoHist: netoSesionGuardado(tradingDay(), id),
+    balance,
+    inicio: inicioLectura,
+    fuente: s && s.sesionFuente,
+  });
 }
 function publicarDia(dia, id, neto) {
   if (typeof neto !== 'number') return;

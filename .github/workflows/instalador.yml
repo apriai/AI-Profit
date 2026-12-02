@@ -23,7 +23,33 @@ permissions:
   contents: write
 
 jobs:
+  granja:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Chrome
+        run: |
+          set -euo pipefail
+          if ! command -v google-chrome >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y wget ca-certificates
+            wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+            sudo apt-get install -y /tmp/chrome.deb || sudo apt-get install -y -f
+          fi
+          google-chrome --version
+
+      - name: La granja de punta a punta
+        env:
+          GRANJA_E2E: "1"
+        run: node motor/granja-e2e.test.mjs
+
   instalador:
+    needs: granja
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -171,4 +197,14 @@ jobs:
           if ($vista -notmatch '"draft":false') { throw "La release $tag quedo como borrador" }
           if ($vista -notmatch '"pre":false') { throw "La release $tag quedo como prerelease" }
           if ($vista -notmatch 'Profito-Setup\.exe') { throw "La release $tag no tiene Profito-Setup.exe" }
+          if ($marcarLatest) {
+            gh release edit $tag --latest
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit $tag --latest salio $LASTEXITCODE" }
+            $api = (gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name).Trim()
+            if ($api -ne $tag) { throw "La API releases/latest devolvio '$api', no $tag" }
+            $hdr = curl.exe -sI "https://github.com/${{ github.repository }}/releases/latest"
+            Write-Output $hdr
+            if ($hdr -notmatch [regex]::Escape("/releases/tag/$tag")) { throw "https://github.com/${{ github.repository }}/releases/latest no redirige a $tag" }
+            Write-Output "LATEST $tag"
+          }
           Write-Output "PUBLICADO https://github.com/apriai/AI-Profit/releases/download/$tag/Profito-Setup.exe"

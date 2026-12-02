@@ -96,7 +96,32 @@ try {
     { accounts: [{ name: cuenta, balance: 24100, sessionStartBalance: 25000, sessionPnl: -900 }] },
     { accounts: { [cuenta]: { startOfDay: 24802.5, tradingDay: '2026-11-23' } } },
   );
-  assert.equal(pnlFila({ name: cuenta, bal: 24100 }), -900, 'el sessionPnl del API manda');
+  assert.equal(pnlFila({ name: cuenta, bal: 24100 }), -900, 'el sessionPnl del API manda cuando coincide con el saldo');
+  // Evaluación de hoy: el API repite el P&L del último trade guardado (120) pero el saldo ya sumó el siguiente.
+  sandbox.window.__tlSesionSaldo = {};
+  guardarSesion(
+    { accounts: [{ name: cuenta, balance: 25120, sessionStartBalance: 25000, sessionPnl: 120 }] },
+    { accounts: {} },
+  );
+  assert.equal(pnlFila({ name: cuenta }), 120, 'el primer cierre');
+  guardarSesion(
+    { accounts: [{ name: cuenta, balance: 25275, sessionStartBalance: 25000, sessionPnl: 120 }] },
+    { accounts: {} },
+  );
+  assert.equal(pnlFila({ name: cuenta }), 275, 'un cierre nuevo mueve el P&L aunque el API repita 120');
+  // Cuenta que ya existía: el inicio es el saldo con que empezó el día, no el del plan.
+  const vieja = 'LFE00000000000028';
+  sandbox.window.__tlSesionSaldo = {};
+  guardarSesion(
+    { accounts: [{ name: vieja, balance: 25140, sessionStartBalance: 25100, sessionPnl: 40 }] },
+    { accounts: {} },
+  );
+  assert.equal(pnlFila({ name: vieja }), 40);
+  guardarSesion(
+    { accounts: [{ name: vieja, balance: 25210, sessionStartBalance: 25100, sessionPnl: 40 }] },
+    { accounts: {} },
+  );
+  assert.equal(pnlFila({ name: vieja }), 110, 'la cuenta de ayer también suma el cierre nuevo');
 } finally {
   Date.now = ahoraSaldo;
 }
