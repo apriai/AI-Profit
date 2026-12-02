@@ -300,6 +300,20 @@ export function pnlDiaCuenta(netoHist, balance, inicio) {
   return null;
 }
 
+// Lo que se muestra como P&L del día. El saldo de ahora menos el inicio incluye
+// todos los trades, también el que acaba de cerrar y el que el historial todavía
+// no guardó (a veces el bróker solo devuelve el último). El neto del historial
+// solo gana cuando no hay saldo, o cuando el inicio es una primera lectura tardía
+// y el historial cuenta más movimiento que ese saldo.
+export function pnlDiaEnVivo({ netoHist = null, balance = null, inicio = null, fuente = null } = {}) {
+  const porSaldo = finito(balance) && finito(inicio) ? r2(balance - inicio) : null;
+  const porHist = finito(netoHist) ? r2(netoHist) : null;
+  if (porSaldo == null) return porHist;
+  if (porHist == null) return porSaldo;
+  if (esInicioProvisional(fuente) && Math.abs(porHist) > Math.abs(porSaldo) + 0.009) return porHist;
+  return porSaldo;
+}
+
 export function registroNuevaEval({ day, balance, sessionStart, planStart, plan, trades, huella = false } = {}) {
   const ini = inicioDiaNuevaEval({ balance, sessionStart, trades, planStart, huella });
   return {
