@@ -391,7 +391,7 @@ assert.match(fs.readFileSync(path.join(dirLimpio, 'gex.log'), 'utf8'), /ultimo d
   assert.ok(lineasP.length >= 2, 'primero lo guardado, luego el cálculo');
   assert.match(lineasP[0], /ultimo guardado/);
   assert.doesNotMatch(lineasP[lineasP.length - 1], /al prender · ultimo guardado/);
-  // Panel o trade abierto al prender: muestra lo guardado, no calcula; al cerrarse calcula una vez.
+  // Panel o trade abierto al prender: no escribe, sí recalcula, y al cerrarse aplica sin otra descarga.
   const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-ojo-panel-'));
   fs.copyFileSync(path.join(dirO, 'gex-niveles.json'), path.join(dirB, 'gex-niveles.json'));
   let panelB = true, bajoB = 0, aplicadosB = [];
@@ -405,13 +405,17 @@ assert.match(fs.readFileSync(path.join(dirLimpio, 'gex.log'), 'utf8'), /ultimo d
   });
   const pb = await wb.prender();
   assert.equal(pb.saltado, 'panel');
-  assert.equal(pb.mostrado, true);
-  assert.equal(bajoB, 0);
-  assert.equal(aplicadosB.length, 1);
-  assert.equal(aplicadosB[0].qqqCall, 105);
+  assert.equal(pb.descargado, true);
+  assert.equal(bajoB, 2);
+  assert.equal(aplicadosB.length, 0);
+  for (let i = 0; i < 4; i++) assert.equal((await wb.correr()).saltado, 'panel');
+  assert.equal(bajoB, 2, 'el ojo no se queda forzando otra descarga');
+  assert.equal(aplicadosB.length, 0, 'con el panel abierto no se reescribe');
   panelB = false;
   assert.equal((await wb.correr()).ok, true);
   assert.equal(bajoB, 2);
+  assert.equal(aplicadosB.length, 1);
+  assert.equal(aplicadosB[0].qqqCall, 105);
 }
 
 // Error de CBOE: se anota y espera antes de reintentar.
@@ -2026,7 +2030,7 @@ function etiquetasMuro(p) {
   assert.equal(pocas.fuente, 'pocas');
   assert.equal(pocas.velas, 2);
   assert.equal(pocas.ratio, 42);
-  assert.match(pocas.aviso, /no uso el precio vivo/);
+  assert.match(pocas.aviso, /pocas velas alineadas \(2 de 3\); no uso el precio vivo/);
   assert.equal(aNqRatio(strike, pocas.ratio), nivel);
   assert.equal(aNq(strike, nqVivo, qqqVivo) - nivel, 34);
   const pocasSinVivo = resolverLado({
@@ -2323,6 +2327,120 @@ function velasFijas(ahora, n, nq, etf) {
   assert.match(lee(), /aplicado 10:46:20 retraso 980 s · panel o trade abierto/);
   assert.equal(lineas().filter(l => l.includes('aplicación pendiente')).length, 2, 'una línea de descarga por corte');
   assert.equal(lineas().filter(l => l.includes('aplicado 10:46:20')).length, 1);
+}
+
+// Ojo prendido con el panel abierto: no escribe, y los cortes de las 09:45 y las 10:00 se bajan a su hora.
+{
+  const dirOjo = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-ojo-cortes-'));
+  fs.writeFileSync(path.join(dirOjo, 'gex-niveles.json'), JSON.stringify({
+    turno: '2026-12-02 09:00', at: '2026-12-02T14:00:00.000Z',
+    valores: {
+      qqqCall: 600, qqqPut: 590, qqqTop: 600, spyCall: 500, spyPut: 490, spyTop: 500, qqqZG: 0, spyZG: 0,
+      qqqTopSign: 1, qqqTop2Sign: 0, spyTopSign: 1, spyTop2Sign: 0,
+    },
+  }));
+  let reloj = Date.parse('2026-12-02T14:41:00.000Z'); // 09:41 ET
+  let panel = true;
+  let bajos = 0;
+  const bajados = [];
+  const aplicados = [];
+  const marca = { precio: '2026-12-02T09:41:00', publicado: '2026-12-02 14:41:02' };
+  const g = crearGexWalls({
+    dir: dirOjo,
+    ahora: () => reloj,
+    bloqueado: () => panel,
+    bajar: async (sym) => {
+      bajos++;
+      const call = reloj >= Date.parse('2026-12-02T15:00:00.000Z') ? 660 : reloj >= Date.parse('2026-12-02T14:45:00.000Z') ? 650 : 640;
+      if (sym === 'QQQ') bajados.push(call);
+      const json = sym === 'QQQ'
+        ? cadenaDia('QQQ', '261202', 620, call, call - 10, marca)
+        : cadenaDia('SPY', '261202', 500, 505, 490, marca);
+      return { json, bytes: 20, ms: 3 };
+    },
+    aplicar: async (v) => { aplicados.push(v.qqqCall); return { ok: true, cambio: true }; },
+  });
+  const ojo = await g.prender();
+  assert.equal(ojo.saltado, 'panel');
+  assert.equal(ojo.descargado, true);
+  assert.equal(aplicados.length, 0, 'prender con el panel abierto no escribe');
+  assert.deepEqual(bajados, [640], 'el recálculo del ojo se baja en el acto');
+  for (let i = 0; i < 8; i++) {
+    reloj += 15000; // sigue en el corte de las 09:25, hasta las 09:43
+    assert.equal((await g.correr()).saltado, 'panel');
+  }
+  assert.equal(bajos, 2, 'las vueltas de 15 s no repiten la descarga ni se queda el ojo forzando');
+  assert.equal(aplicados.length, 0);
+  reloj = Date.parse('2026-12-02T14:45:00.000Z'); // 09:45 ET
+  assert.equal((await g.correr()).descargado, true);
+  assert.deepEqual(bajados, [640, 650]);
+  assert.equal(g.estado().turno, '2026-12-02 09:45');
+  reloj = Date.parse('2026-12-02T15:00:00.000Z'); // 10:00 ET
+  assert.equal((await g.correr()).descargado, true);
+  assert.deepEqual(bajados, [640, 650, 660]);
+  assert.equal(g.estado().turno, '2026-12-02 10:00');
+  reloj = Date.parse('2026-12-02T15:20:00.000Z'); // 10:20 ET, el panel sigue abierto
+  assert.equal((await g.correr()).saltado, 'panel');
+  assert.equal(bajados.length, 3, 'el corte de las 10:00 no se vuelve a bajar a las 10:20');
+  assert.equal(aplicados.length, 0);
+  panel = false;
+  assert.equal((await g.correr()).ok, true);
+  assert.deepEqual(aplicados, [660], 'al cerrar se aplica el corte más reciente, sin otra descarga');
+  assert.equal(bajados.length, 3);
+}
+
+// Un corte ya bajado se aplica al cerrar el panel aunque el siguiente esté en espera por un fallo de CBOE.
+{
+  const dirF = fs.mkdtempSync(path.join(os.tmpdir(), 'gex-panel-fallo-'));
+  let reloj = Date.parse('2026-12-02T14:25:00.000Z'); // 09:25 ET
+  let panel = false;
+  let fallar = false;
+  let bajos = 0;
+  const aplicados = [];
+  const marca = { precio: '2026-12-02T09:25:00', publicado: '2026-12-02 14:25:02' };
+  const g = crearGexWalls({
+    dir: dirF,
+    ahora: () => reloj,
+    bloqueado: () => panel,
+    reintentoMs: 2 * 60 * 1000,
+    bajar: async (sym) => {
+      bajos++;
+      if (fallar) throw new Error('QQQ HTTP 403');
+      const call = reloj >= Date.parse('2026-12-02T15:00:00.000Z') ? 660 : reloj >= Date.parse('2026-12-02T14:45:00.000Z') ? 650 : 640;
+      const json = sym === 'QQQ'
+        ? cadenaDia('QQQ', '261202', 620, call, call - 10, marca)
+        : cadenaDia('SPY', '261202', 500, 505, 490, marca);
+      return { json, bytes: 20, ms: 3 };
+    },
+    aplicar: async (v) => { aplicados.push(v.qqqCall); return { ok: true, cambio: true }; },
+  });
+  assert.equal((await g.correr()).ok, true);
+  assert.deepEqual(aplicados, [640]);
+  panel = true;
+  reloj = Date.parse('2026-12-02T14:45:00.000Z'); // 09:45 ET
+  assert.equal((await g.correr()).descargado, true);
+  assert.deepEqual(aplicados, [640], 'el 09:45 queda guardado y todavía no se escribe');
+  assert.equal(g.estado().turno, '2026-12-02 09:45');
+  fallar = true;
+  reloj = Date.parse('2026-12-02T15:00:00.000Z'); // 10:00 ET, CBOE falla
+  const fallo = await g.correr();
+  assert.match(fallo.linea, /QQQ HTTP 403/);
+  assert.equal(g.estado().turno, '2026-12-02 09:45');
+  const bajosTrasFallo = bajos;
+  reloj = Date.parse('2026-12-02T15:01:00.000Z'); // 10:01 ET, dentro de la espera de 2 min
+  panel = false;
+  const aplicado = await g.correr();
+  assert.equal(aplicado.ok, true, JSON.stringify(aplicado));
+  assert.deepEqual(aplicados, [640, 650], 'se aplica el 09:45 sin esperar a que CBOE del 10:00 responda');
+  assert.equal(bajos, bajosTrasFallo, 'la espera del fallo no dispara otra descarga');
+  reloj = Date.parse('2026-12-02T15:01:15.000Z');
+  assert.equal((await g.correr()).espera, true);
+  assert.equal(bajos, bajosTrasFallo);
+  fallar = false;
+  reloj = Date.parse('2026-12-02T15:02:00.000Z'); // se cumple la espera
+  assert.equal((await g.correr()).ok, true);
+  assert.deepEqual(aplicados, [640, 650, 660]);
+  assert.equal(g.estado().turno, '2026-12-02 10:00');
 }
 
 console.log('gex-walls ok');
