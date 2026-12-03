@@ -72,14 +72,26 @@ const granja = { at: '2026-12-03T15:00:05.000Z', direccion: 'COMPRA', tamano: '1
 assert.equal(completarDia([granja], [separados[1]]).length, 1);
 assert.equal(completarDia([{ ...granja, tamano: '8 MNQ', pnl: 50 }], [separados[1]]).length, 2, 'otro tamaño a los 5 s es otro trade');
 
-const guardado025 = { at: '2026-12-03T18:40:00.000Z', abierta: '2026-12-03T18:36:00.000Z', tamano: '1 MNQ', pnl: -413.5, fuente: 'broker', cuenta: 'LFE0TEST00025' };
+const guardado025 = { at: '2026-12-03T18:40:00.000Z', abierta: '2026-12-03T18:36:00.000Z', tamano: '1 MNQ', pnl: -413.5, pnlBruto: -412.5, comision: 1, entrada: 21000, salida: 20793.75, entradaProm: 21000, salidaProm: 20793.75, neto: true, fuente: 'broker', cuenta: 'LFE0TEST00025' };
 const otraCuenta = { at: '2026-12-03T15:00:00.000Z', abierta: '2026-12-03T14:56:00.000Z', tamano: '1 MNQ', pnl: 10, fuente: 'broker', cuenta: 'LFE0TEST00027' };
-const vivo025 = { ...guardado025, cuenta: 'LFE0…025', pnl: -400, aprox: true, fuente: 'broker' };
-const porClave = completarDia([vivo025], [guardado025, otraCuenta]);
+const vivoAprox = { ...guardado025, cuenta: 'LFE0…025', pnl: -400, pnlBruto: -399, comision: 0, aprox: true };
+const porClave = completarDia([vivoAprox], [guardado025, otraCuenta]);
 assert.equal(porClave.length, 2, 'la cuenta activa no se come el trade de la otra');
-assert.equal(porClave.find(t => String(t.cuenta).includes('025')).pnl, -400, 'lo vivo reemplaza al guardado equivalente');
+const quedo = porClave.find(t => String(t.cuenta).includes('025'));
+assert.equal(quedo.pnl, -413.5, 'un aproximado no pisa el neto del bróker');
+assert.equal(quedo.pnlBruto, -412.5);
+assert.equal(quedo.comision, 1);
+assert.equal(quedo.entrada, 21000);
+const vivoNeto = { ...guardado025, cuenta: 'LFE0…025', pnl: -400, pnlBruto: -399, comision: 1, neto: true, aprox: false, entrada: 1 };
+const reemplazo = completarDia([vivoNeto], [guardado025]).find(t => String(t.cuenta).includes('025'));
+assert.equal(reemplazo.pnl, -400, 'otro neto del bróker reemplaza el trade entero');
+assert.equal(reemplazo.entrada, 1, 'no se mezcla la entrada guardada con el P&L nuevo');
+assert.equal(reemplazo.pnlBruto, -399);
+const sinComision = { ...guardado025, cuenta: 'LFE0…025' };
+delete sinComision.comision;
+assert.equal(completarDia([sinComision], [guardado025]).find(t => String(t.cuenta).includes('025')).comision, 1, 'un neto incompleto no borra la comisión guardada');
 assert.equal(completarDia([], [guardado025, otraCuenta]).length, 2, 'sin fills se quedan los guardados');
-assert.equal(completarDia([{ ...vivo025, abierta: '2026-12-03T18:30:00.000Z' }], [guardado025]).length, 2, 'otra apertura es otro trade');
+assert.equal(completarDia([{ ...vivoAprox, abierta: '2026-12-03T18:30:00.000Z' }], [guardado025]).length, 2, 'otra apertura es otro trade');
 
 const ahora = Date.parse('2026-12-03T19:00:00.000Z');
 const prev = { cuenta: fix.A, ex: [

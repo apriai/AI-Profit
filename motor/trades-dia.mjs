@@ -31,14 +31,27 @@ function mismo(a, b) {
   return true;
 }
 
-// Lo que acaba de leer el bróker (o la granja) pisa al guardado equivalente.
-function vivoEncima(guardado, vivo) {
-  const out = { ...guardado, ...vivo };
-  if (!vivo.cuenta) out.cuenta = guardado.cuenta;
-  if (!vivo.abierta) out.abierta = guardado.abierta;
-  if (!vivo.at) out.at = guardado.at;
-  if (vivo.tamano == null || vivo.tamano === '') out.tamano = guardado.tamano;
-  return out;
+// Neto del bróker: el P&L ya trae la comisión real. Un aproximado (granja,
+// sin neto, o marcado aprox) no se mezcla con ese trade: se queda uno entero.
+const CAMPOS_DINERO = ['pnl', 'pnlBruto', 'comision', 'entrada', 'salida', 'entradaProm', 'salidaProm'];
+export function esBrokerNeto(t) {
+  return !!(t && t.fuente === 'broker' && t.neto === true && t.aprox !== true && typeof t.pnl === 'number' && Number.isFinite(t.pnl));
+}
+export function preferirTrade(actual, entrante) {
+  if (!actual) return entrante ? { ...entrante } : entrante;
+  if (!entrante) return { ...actual };
+  const a = esBrokerNeto(actual);
+  const b = esBrokerNeto(entrante);
+  if (a && !b) return { ...actual };
+  if (!a && b) return { ...entrante };
+  if (a && b) {
+    const incompleto = CAMPOS_DINERO.some((k) => typeof actual[k] === 'number' && (entrante[k] == null || entrante[k] === ''));
+    if (incompleto) return { ...actual };
+    const cambia = CAMPOS_DINERO.some((k) => typeof actual[k] === 'number' && typeof entrante[k] === 'number' && Math.abs(actual[k] - entrante[k]) >= 0.01);
+    if (cambia) return { ...entrante };
+    return { ...actual };
+  }
+  return { ...entrante };
 }
 
 function cuentasCompat(a, b) {
@@ -48,7 +61,9 @@ function cuentasCompat(a, b) {
 
 // `vivos` es lo que acaba de armar el bróker y la granja. `guardados` es el
 // historial/<dia>.json (también el de una versión anterior). No se borra un
-// trade guardado porque esta lectura del bróker no lo trajo.
+// trade guardado porque esta lectura del bróker no lo trajo. Si los dos son
+// el mismo trade, manda el neto del bróker, entero: un aproximado no le cambia
+// el P&L ni un precio.
 export function completarDia(vivos, guardados) {
   const out = [];
   // El archivo puede traer la misma cuenta dos veces (el id completo y la
@@ -56,7 +71,7 @@ export function completarDia(vivos, guardados) {
   const meter = (t) => {
     if (!t || !t.at) return;
     const i = out.findIndex(x => mismo(x, t));
-    if (i >= 0) out[i] = vivoEncima(out[i], t);
+    if (i >= 0) out[i] = preferirTrade(out[i], t);
     else out.push({ ...t });
   };
   for (const t of guardados || []) meter(t);

@@ -22,7 +22,7 @@ import { leerEventosDesde, inicioDiaFarm } from './eventos-ventana.mjs';
 import { crearAlgoTv } from './pine-algo.mjs';
 import { manejar } from './rutas-api.mjs';
 import { leerStore, registroNuevaEval, pnlDiaEnVivo, netoDeHistorial, lineaSinCoincidencia, tradesHistorial, corregirInicioProvisional, inicioCuentaNueva, granjaConHistoria, huellaPrevia, FUENTE_CUENTA_NUEVA } from './sesion-saldo.mjs';
-import { completarDia, guardadosDe, mismaLista, gruposCuenta, unirEjecuciones } from './trades-dia.mjs';
+import { completarDia, guardadosDe, mismaLista, gruposCuenta, unirEjecuciones, preferirTrade } from './trades-dia.mjs';
 const DIR = dataDir();
 console.log('datos:', DIR);
 const TV = TV_CLI;
@@ -269,7 +269,7 @@ function cubetaCuenta(h, id) {
 }
 function histGuardar(r) { if (!r || !r.cuenta || !Array.isArray(r.trades)) return; try { fs.mkdirSync(HDIR, { recursive: true });
   const h = histLeer(r.dia) || { dia: r.dia, cuentas: {} }; const clave = cubetaCuenta(h, r.cuenta); const c = h.cuentas[clave] ||= { trades: [] }; const m = new Map(c.trades.map(t => [hKey(t), t]));
-  for (const t of r.trades) if (t.fuente === 'broker') m.set(hKey(t), { ...(m.get(hKey(t)) || {}), ...t, cuenta: clave });
+  for (const t of r.trades) if (t.fuente === 'broker') m.set(hKey(t), preferirTrade(m.get(hKey(t)), { ...t, cuenta: clave }));
   c.trades = [...m.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const nums = c.trades.map(t => t.pnl).filter(x => typeof x === 'number' && Number.isFinite(x));
   if (nums.length) c.saldoDia = Math.round(nums.reduce((a, x) => a + x, 0) * 100) / 100;
