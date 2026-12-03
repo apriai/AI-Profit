@@ -119,6 +119,7 @@ export function manejar(q, r, deps) {
         }
         else if (q.url.startsWith('/api/colchon/check')) out = await deps.colchon.check();
         else if (q.url.startsWith('/api/colchon/start') && q.method === 'POST') out = await deps.colchon.start(j);
+        else if (q.url.startsWith('/api/colchon/rechazo') && q.method === 'POST') out = deps.colchon.anotarRechazo(j || {});
         else if (q.url.startsWith('/api/colchon/add') && q.method === 'POST') out = await deps.colchon.add(j || {});
         else if (q.url.startsWith('/api/colchon/stop') && q.method === 'POST') out = await deps.colchon.stop(j);
         else out = { ok: false, err: 'ruta desconocida' };

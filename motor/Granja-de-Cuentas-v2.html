@@ -5853,8 +5853,7 @@ else if(p==="choose"){setAwake(true);if(sym!=="MNQ"){sym="MNQ";qty=defQ(sym)}car
  qi.oninput=upd;[qi].forEach(x=>x.onclick=e=>e.stopPropagation());["pointerdown","mousedown","touchstart"].forEach(ev=>qi.addEventListener(ev,e=>e.stopPropagation()));ajpArmar();upd();ajpLeer();
  card.querySelectorAll("[data-s]").forEach(b=>{b.onclick=e=>{e.stopPropagation();go(b.dataset.s)};b.addEventListener("pointerenter",()=>{pvSide=b.dataset.s;vistaPreviaPedir()})});const bs=card.querySelector(".bs");if(bs)bs.addEventListener("pointerleave",()=>{pvSide=null;vistaPreviaSoltar()})}
 else if(p==="aviso"){setAwake(false);card.innerHTML=`<div class=h>Se llenó y se cerró</div><div class=msg>${extra||"La orden se llenó y ya no hay posición."}</div>`;card.style.display="block";setTimeout(()=>phase==="aviso"&&setPhase("off"),6000)}
-else if(p==="blocked"){setAwake(false);card.innerHTML=`<div class=h>Bloqueado</div><div class="msg no">${extra||chk.msg}</div><div class=msg>Todas las cuentas Lucid se pueden operar, aunque el nombre no empiece por LFE o LFF. Paper y demo también. Hace falta que la cuenta esté activa en TradingView.</div>`;card.style.display="block";setTimeout(()=>phase==="blocked"&&setPhase("off"),6000)}
-else if(p==="running"){setAwake(true);bub.textContent="Operando…";bub.style.display="block"}
+else if(p==="blocked"){setAwake(false);const motivo=String(extra||chk.msg||"No se pudo iniciar");card.innerHTML=`<div class=h>Bloqueado</div><div class="msg no">${esc(motivo)}</div><div class=msg>Todas las cuentas Lucid se pueden operar, aunque el nombre no empiece por LFE o LFF. Paper y demo también. Hace falta que la cuenta esté activa en TradingView.</div>`;card.style.display="block";setTimeout(()=>phase==="blocked"&&setPhase("off"),6000)}else if(p==="running"){setAwake(true);bub.textContent="Operando…";bub.style.display="block"}
 else if(p==="summary"){setAwake(false)}
 else if(p==="off"){prevBot=null;setTimeout(()=>{const b=pill()&&pill().querySelector("b");if(b&&b.textContent==="Durmiendo")b.textContent=S()&&S().botEnabled()?"Activo":"Pausado"},50);live.style.display="none"}}
 async function go(side){vistaPreviaSoltar();const tClick=Date.now();card.querySelectorAll("button").forEach(b=>b.disabled=true);
@@ -6711,7 +6710,7 @@ setTimeout(hook,600);})();</script>
   };
 })();
 </script>
-<div id="tl-version" style="position:fixed;left:8px;bottom:4px;z-index:9;font:10px/1 system-ui,-apple-system,Segoe UI,sans-serif;color:#9aa3b2;opacity:.38;pointer-events:none;user-select:none">v0.13.19</div>
+<div id="tl-version" style="position:fixed;left:8px;bottom:4px;z-index:9;font:10px/1 system-ui,-apple-system,Segoe UI,sans-serif;color:#9aa3b2;opacity:.38;pointer-events:none;user-select:none">v0.13.20</div>
 <script>(function(){var e=document.getElementById("tl-version");if(!e)return;try{fetch("/api/version",{cache:"no-store"}).then(function(r){return r.ok?r.text():""}).then(function(t){t=(t||"").trim();if(/^\d+\.\d+\.\d+$/.test(t))e.textContent="v"+t}).catch(function(){})}catch(x){}})();</script>
 <script>/* 0.7.0: Profito duerme al abrir (granja en pausa), riega con laptop durante un trade, y etiquetas de cuentas con saldo y etapa. Solo visual: no toca el motor de trading. */
 (function(){

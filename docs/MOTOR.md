@@ -8,7 +8,7 @@ Guía para futuros agentes. Se basa en el código vigente a 23-oct-2026 (11:40 A
 - **Copia de seguridad antes de cada edición:** `backups\<motivo>-AAAAMMDD-HHMMSS\` con los archivos que se van a tocar.
 - **Después de cada cambio:** `node --check` y las pruebas mock (sección 15). No se instala nada en el sistema.
 - **Reiniciar el servidor solo** si el motor no está `running` y la cuenta activa está sin posición y sin órdenes de trabajo (comprobado con `%TEMP%\busy.mjs`).
-- **Nunca cambiar de cuenta** con un trade u órdenes abiertas, ni con TradingView en primer plano.
+- **Nunca cambiar de cuenta** con un trade u órdenes abiertas. La lectura en segundo plano tampoco cambia de cuenta si TradingView está en primer plano. Un BUY o SELL que la persona acaba de pulsar sí cambia a la cuenta elegida si la cuenta activa está plana, aunque TradingView esté delante.
 
 ## 2. Arquitectura y archivos
 Carpeta: `C:\Users\<usuario>\OneDrive\Escritorio\TradingLink` en HERO.
@@ -147,7 +147,7 @@ Parámetros comunes: `SL_USD`, `TP_USD` (bracket en $), `STEPS` (escalones `{tri
 - `readAccounts` lee `accountsMetainfo`. `state.live` refleja la lista viva y la granja sincroniza cada 30 s (el desplegable del colchón también).
 - La granja tiene una entrada recuerdo «🌱 Mi primer pago» que no se borra.
 - **Lectura en segundo plano** (cada 5 min): la lectura completa recorre las cuentas cambiando de cuenta solo si no hay `pausa-lectura.flag`, el motor no está `running` y la cuenta activa no tiene posiciones ni órdenes. Si las tiene, se salta y se reintenta en 5 min.
-- **El motor solo cambia de cuenta** si no está ocupado (sin posición ni órdenes de trabajo) y TradingView **no** está en primer plano (`document.visibilityState`/`hasFocus`). Después verifica el id y el nombre.
+- **El motor solo cambia de cuenta** si la cuenta activa no tiene posición ni órdenes de trabajo. Un BUY o SELL cambia la cuenta plana igual con TradingView delante, oculto o minimizado: llama a `setCurrentAccount`, lo reintenta hasta 3 veces (unos 10 s) y da por buena la cuenta solo cuando `currentAccount` es la pedida. El nombre pintado (el del selector o el «EVAL 625» del botón) puede no coincidir o no redibujarse, y no bloquea. Si tras esos intentos sigue la otra, no opera y el registro nombra las dos. La lectura de saldos en segundo plano sigue sin recorrer cuentas si TradingView está en primer plano.
 
 ## 10. Cuentas reales
 - **Lucid:** LFE = evaluación, LFF = fondeada (`/^LF[EF]\d+$/`).
