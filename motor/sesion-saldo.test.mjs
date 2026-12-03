@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   diaSesion, aplicarLectura, inicioReconstruido, tradeFiable, leerStore, aplicarEnRespuesta,
   inicioDiaNuevaEval, registroNuevaEval, corregirInicioProvisional, iniciosConocidos,
+  tradesHistorial, huellaPrevia,
 } from './sesion-saldo.mjs';
 
 const iso = s => new Date(s).toISOString();
@@ -155,5 +156,14 @@ const corr = corregirInicioProvisional(
 );
 assert.equal(corr.bal, 25000);
 assert.equal(corregirInicioProvisional({ bal: 25000, sesionFuente: 'saldo menos trades del bróker' }, { balance: 25414, trades: josueTrades }), null, 'un inicio ya reconstruido no se toca');
+
+const dirBom = fs.mkdtempSync(path.join(os.tmpdir(), 'sesion-bom-'));
+fs.mkdirSync(path.join(dirBom, 'historial'));
+fs.writeFileSync(path.join(dirBom, 'historial', '2026-12-02.json'), '\uFEFF' + JSON.stringify({
+  dia: '2026-12-02',
+  cuentas: { LFE0TEST00027: { trades: [{ at: '2026-12-02T16:00:00.000Z', pnl: 10, fuente: 'broker', neto: true }] } },
+}));
+assert.equal(tradesHistorial(dirBom, '2026-12-02', 'LFE0TEST00027').length, 1, 'un historial con BOM se lee');
+assert.equal(huellaPrevia(dirBom, '2026-12-03', 'LFE0TEST00027'), true, 'la huella de otro día también lee el BOM');
 
 console.log('sesion-saldo ok', iso(tarde));

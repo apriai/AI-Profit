@@ -176,11 +176,17 @@ const archivo = {
     [C025]: { trades: [de025], fuente: 'ejecuciones reales del bróker (TradingView)', saldoDia: -413.5 },
   },
 };
-fs.writeFileSync(path.join(hdir, dia + '.json'), JSON.stringify(archivo, null, 1));
-fs.writeFileSync(path.join(hdir, ayer + '.json'), JSON.stringify({
+function escribirConBom(nombre, obj) {
+  const p = path.join(hdir, nombre);
+  fs.writeFileSync(p, '\uFEFF' + JSON.stringify(obj, null, 1));
+  const bytes = fs.readFileSync(p);
+  assert.deepEqual([bytes[0], bytes[1], bytes[2]], [0xef, 0xbb, 0xbf], nombre + ' tiene que empezar con el BOM ef bb bf');
+}
+escribirConBom(dia + '.json', archivo);
+escribirConBom(ayer + '.json', {
   dia: ayer,
   cuentas: { [C027]: { trades: [tradeAyer], fuente: 'ejecuciones reales del bróker (TradingView)', saldoDia: 11 } },
-}, null, 1));
+});
 const fillsPath = path.join(dir, 'ejecuciones.json');
 function escribirFills(ex) {
   const tmp = fillsPath + '.tmp';
@@ -190,6 +196,7 @@ function escribirFills(ex) {
 escribirFills(fillsA);
 
 const tl = fs.readFileSync(path.join(aqui, 'tradinglink.mjs'), 'utf8');
+assert.match(tl, /replace\(\/\^\\uFEFF\/, ''\)/);
 assert.match(tl, /if \(!b \|\| !b\.ex\)/);
 assert.match(tl, /completarDia\(vivos, guardados\)/);
 assert.match(tl, /PROFITO_EJECUCIONES/);
@@ -287,6 +294,10 @@ try {
   igual(ja.resumen && ja.resumen.pnl, TOTAL, '(a) resumen');
   assert.equal(ja.resumen && ja.resumen.n, N);
   assert.equal(ja.resumen.ganados, GANADOS);
+  const trasGuardar = JSON.parse(fs.readFileSync(path.join(hdir, dia + '.json'), 'utf8').replace(/^\uFEFF/, ''));
+  compararTrades(Object.values(trasGuardar.cuentas).flatMap((x) => x.trades), 'BOM al guardar');
+  igual(sumaPnl(Object.values(trasGuardar.cuentas).flatMap((x) => x.trades)), TOTAL, 'BOM suma en disco');
+  assert.equal(Object.keys(trasGuardar.cuentas).length, 4, 'el BOM no puede dejar el archivo en la cuenta activa');
 
   escribirFills([]);
   const b = JSON.parse((await pedir('/api/colchon/trades?dia=' + dia)).buf.toString('utf8'));

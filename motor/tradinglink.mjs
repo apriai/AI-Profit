@@ -216,7 +216,7 @@ function tradesFarm(dia, desdeMs) { let L = []; try { L = conPnlExacto(leerEvent
   return { dia, total: Math.round(v.reduce((a, t) => a + t.pnl, 0) * 100) / 100, n: out.length, ganados: v.filter(t => t.pnl > 0).length, trades: out.reverse(), dias: [...new Set([...diasConTrades(), ...diasHist()])].sort().reverse() }; }
 const HDIR = path.join(DIR, 'historial');
 const hKey = t => `${t.at}|${t.direccion}|${t.tamano}`;
-function histLeer(dia) { try { return JSON.parse(fs.readFileSync(path.join(HDIR, `${dia}.json`), 'utf8')); } catch { return null; } }
+function histLeer(dia) { try { return JSON.parse(fs.readFileSync(path.join(HDIR, `${dia}.json`), 'utf8').replace(/^\uFEFF/, '')); } catch { return null; } }
 const sinNetoAvisado = new Set();
 function avisarSinNeto(dia, id, n) {
   const k = `${dia}|${id}`;
