@@ -7,7 +7,7 @@ import { colchon, colchonHooks, CFG as colchonCFG, readAccounts, buildReport, co
 import { attachReporte } from './tv-reporte.mjs';
 import { fijarResumenTv, resumenTvActivo } from './resumen-tv.mjs';
 import { attachGex } from './gex.mjs';
-import { crearGexWalls, expresionAplicar, expresionPrecioNq, GEX_WALLS_NOMBRE } from './gex-walls.mjs';
+import { crearGexWalls, expresionAplicar, expresionMigrarAncho, expresionPrecioNq, GEX_WALLS_NOMBRE } from './gex-walls.mjs';
 import { crearPaqueteLogs } from './descargar-logs.mjs';
 import { createVistaPrevia } from './tv-vista-previa.mjs';
 import { estrategiasPropias } from './estrategias-propias.mjs';
@@ -494,9 +494,9 @@ try {
   setTimeout(oirSenal, 5000);
   setInterval(oirSenal, 1500);
 } catch (e) { console.log('algo: no arrancó; el motor sigue.', e && e.message); }
-// «Gex - Put/Call Walls»: calcula los niveles 0DTE a las horas de gex-walls.mjs, los pasa a un precio fijo de NQ
-// y los escribe en el estudio. Hasta el corte siguiente no se mueven con la vela.
-// Con el panel de operar o un trade abierto no calcula ni aplica; lo pendiente corre al cerrarse.
+// «Gex - Put/Call Walls»: calcula los niveles 0DTE a las horas de gex-walls.mjs (09:25 y 09:45 en la apertura),
+// los pasa a un precio fijo de NQ y los escribe en el estudio. Hasta el corte siguiente no se mueven con la vela.
+// Con el panel de operar o un trade abierto no se escribe en el gráfico. El corte y el recálculo del ojo sí se bajan; al cerrarse se aplica lo ya descargado.
 try {
   gexWalls = crearGexWalls({
     dir: DIR,
@@ -520,7 +520,18 @@ try {
       try { return await Promise.race([E.evaluate(expresionAplicar(valores, { reparar: !!op.reparar, studyId })), sleep(20000).then(() => { throw new Error('tiempo agotado'); })]); }
       finally { try { E.close(); } catch {} }
     },
-    // Una lectura del gráfico por corte (NQ o MNQ). gex-walls la empareja con QQQ y SPY del mismo instante.
+    // «Fixed: ± points»: si el estudio tiene el 20 viejo, pasa a 9 una sola vez. Otro valor no se toca.
+    migrarAncho: async ({ migrado } = {}) => {
+      const E = await cdpEvaluator(9222);
+      let studyId = '';
+      try {
+        const a = (algoTv.estado().algos || []).find(x => String(x.nombre) === GEX_WALLS_NOMBRE);
+        studyId = (a && a.studyId) || '';
+      } catch { /* sin estado: se busca por nombre */ }
+      try { return await Promise.race([E.evaluate(expresionMigrarAncho({ migrado: !!migrado, studyId })), sleep(8000).then(() => { throw new Error('tiempo agotado'); })]); }
+      finally { try { E.close(); } catch {} }
+    },
+    // Una lectura del gráfico por corte (NQ o MNQ). Cada vela cerrada se divide por el ETF del mismo minuto; si el chart va atrasado no se usa el ETF de ahora. Sin pares, el NQ sale de Yahoo.
     precioNq: async () => {
       const E = await cdpEvaluator(9222);
       try { return await Promise.race([E.evaluate(expresionPrecioNq()), sleep(8000).then(() => { throw new Error('tiempo agotado'); })]); }
