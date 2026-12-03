@@ -254,6 +254,7 @@ function tvTrading(){var b=window.TradingView&&window.TradingView.bottomWidgetBa
 function tvBroker(t){if(!t||!t.activeBroker)return null;return tvWv(t.activeBroker())}
 function tvBrokerId(ab){try{return ab&&ab._brokerMetainfo&&ab._brokerMetainfo.id!=null?String(ab._brokerMetainfo.id):null}catch(e){return null}}
 function tvRoot(s){var x=String(s||'').replace(/^.*:/,'');return /^MNQ/.test(x)?'MNQ':/^NQ/.test(x)?'NQ':x}
+
 async function tvPos(ab,root){var l=[];tvPos.lastErr=null;try{l=await ab.positions()}catch(e){tvPos.lastErr=String(e&&e.message||e)}l=(l||[]).filter(function(p){return p&&Number(p.qty)!==0&&tvRoot(p.symbol)===root});return l[0]||null}
 async function tvAllOrders(t,ab){var l=[];try{l=(tvWv(t._ordersService.activeOrders())||[]).slice()}catch(e){}try{(await ab.orders()||[]).forEach(function(o){if(o&&!l.some(function(x){return x&&String(x.id)===String(o.id)}))l.push(o)})}catch(e){}return l}
 function tvMergeOrders(t,extra){var l=[];try{l=(tvWv(t&&t._ordersService&&t._ordersService.activeOrders())||[]).slice()}catch(e){}(extra||[]).forEach(function(o){if(o&&!l.some(function(x){return x&&String(x.id)===String(o.id)}))l.push(o)});return l}
@@ -264,6 +265,44 @@ function tvLimitOrders(t,pos,extra){return tvMergeOrders(t,extra).filter(functio
 function tvNoPosBrackets(ab){try{var f=ab._brokerMetainfo&&ab._brokerMetainfo.configFlags;if(f&&f.supportPositionBrackets===false)return true}catch(e){}try{var m=ab.accountMetainfo&&ab.accountMetainfo();m=tvWv(m);if(m&&m.config&&m.config.supportPositionBrackets===false)return true}catch(e){}return false}
 function tvChartPx(){try{return window.TradingViewApi._activeChartWidgetWV.value()._chartWidget.model().mainSeries().bars().last().value[4]}catch(e){return null}}
 `;
+// Solo en el cambio de un BUY. No va en PAGE: las lecturas no pueden llevar setCurrentAccount.
+const CAMBIO_JS = `
+function tvSl(ms){return new Promise(function(z){setTimeout(z,ms)})}
+function tvNodos(sel){try{if(document.querySelectorAll){var l=document.querySelectorAll(sel);if(l&&l.length)return l}}catch(e){}try{var n=document.querySelector(sel);return n?[n]:[]}catch(e){return []}}
+function tvLineas(el){try{return String(el&&el.innerText||'').split(/\\n/).map(function(s){return s.trim()}).filter(Boolean)}catch(e){return []}}
+function tvEtiquetasCuenta(){var out=[],seen={};function add(t){t=String(t||'').replace(/\\s+/g,' ').trim();if(!t||t.length>80||seen[t])return;seen[t]=1;out.push(t)}
+  var sels=['[class*=accountName]','[class*=account-name]','[data-name="account-name"]','[data-name="account"]','[class*=accountSelector]','[class*=account-selector]','[class*=accountControl]','[class*=account-control]'];
+  for(var i=0;i<sels.length;i++){var nodes=tvNodos(sels[i]);for(var j=0;j<nodes.length;j++){var ln=tvLineas(nodes[j]);add(ln.length?ln[0]:'')}}
+  var botones=tvNodos('[class*=buySell] button, [class*=sideControl] button, [class*=orderTicket] button, [class*=orderWidget] button, [class*=orderPanel] button, [data-name="side-control"] button');
+  for(var k=0;k<botones.length;k++){var bl=tvLineas(botones[k]);if(bl.length>=2)add(bl[bl.length-1])}
+  return out}
+function tvMismaEtiqueta(nt,acc){if(!nt||!acc)return false;var n=String(nt).trim(),name=String(acc.name||'').trim(),title=String(acc.title||'').trim();
+  if(name&&(n===name||n.indexOf(name)===0||name.indexOf(n)===0))return true;
+  if(title&&(n===title||n.indexOf(title)===0||title.indexOf(n)===0))return true;
+  var tokens=n.split(/\\s+/).filter(function(t){return t.length>=2}),blob=(name+' '+title).toUpperCase();
+  return !!(tokens.length&&tokens.every(function(t){return blob.indexOf(t.toUpperCase())>=0}))}
+function tvEtiquetaAjena(nt,acc,lista){if(!nt)return null;for(var i=0;i<(lista||[]).length;i++){var a=lista[i];if(!a||String(a.id)===String(acc&&acc.id))continue;if(tvMismaEtiqueta(nt,a)&&!tvMismaEtiqueta(nt,acc))return a}return null}
+async function tvAplicarCuenta(ab,acc){var id=acc&&acc.id!=null?acc.id:null;
+  if(ab&&typeof ab.setCurrentAccount==='function'&&id!=null){try{var p=ab.setCurrentAccount(id);if(p&&typeof p.then==='function')await Promise.race([p,tvSl(1500)])}catch(e){}}
+  try{var selects=tvNodos('select[class*=account], select[name*=account], select[data-name*=account]');
+    for(var i=0;i<selects.length;i++){var sel=selects[i],opts=sel.options||[];
+      for(var j=0;j<opts.length;j++){var ot=String(opts[j].text||opts[j].innerText||'').trim(),ov=opts[j].value!=null?String(opts[j].value):'';
+        if(ov===String(id)||tvMismaEtiqueta(ot,acc)){sel.value=opts[j].value;try{sel.dispatchEvent(new Event('input',{bubbles:true}))}catch(e){}try{sel.dispatchEvent(new Event('change',{bubbles:true}))}catch(e2){}return}}}}catch(e){}}
+async function tvActivarCuenta(ab,acc,lista){var want=String(acc.id),nm=String(acc.name||''),T0=performance.now(),etiqueta='',intentos=0,ultimo=-100000;
+  while(performance.now()-T0<10000){
+    if(intentos<3&&performance.now()-ultimo>=3500){intentos++;ultimo=performance.now();try{await tvAplicarCuenta(ab,acc)}catch(e){}}
+    var id='';try{id=String(tvWv(ab.currentAccount()))}catch(e){id=''}
+    var et=tvEtiquetasCuenta();if(et.length)etiqueta=et[0];
+    if(id===want){await tvSl(1000);
+      var idAhora='';try{idAhora=String(tvWv(ab.currentAccount()))}catch(e){idAhora=''}
+      if(idAhora!==want)continue;
+      var np=0,no=0;try{np=((await ab.positions())||[]).filter(function(x){return x&&Number(x.qty)!==0}).length;no=(tvWv(tvTrading()._ordersService.activeOrders())||[]).length}catch(e){return {ok:false,current:idAhora,error:'relectura: '+(e&&e.message||e)}}
+      if(np||no)return {ok:false,current:idAhora,error:'la cuenta '+nm+' ya tiene '+np+' posición(es) y '+no+' orden(es): no se opera'};
+      return {ok:true,ms:Math.round(performance.now()-T0),intento:intentos,etiqueta:etiqueta,current:idAhora}}
+    await tvSl(100)}
+  var cur='';try{cur=String(tvWv(ab.currentAccount()))}catch(e){}
+  var vista=etiqueta||cur||'?';
+  return {ok:false,current:cur,pedida:want,etiqueta:vista,error:'La cuenta no quedó activa: TradingView sigue en «'+vista+'» (id '+(cur||'?')+') y se pidió «'+(nm||want)+'» (id '+want+'). Se intentó 3 veces.'}}`;
 export const js = {
   account: `(async function(){${PAGE}var t=tvTrading(),ab=tvBroker(t),n=document.querySelector('[class*=accountName]');var meta={};try{meta=ab&&ab._brokerMetainfo||{}}catch(e){}
     var name=n&&n.innerText?String(n.innerText).trim():'';
@@ -273,12 +312,13 @@ export const js = {
     var cur=String(tvWv(ab.currentAccount())),l=await ab.accountsMetainfo();return {brokerId:tvBrokerId(ab),broker:meta.title||tvBrokerId(ab),current:cur,canSwitch:typeof ab.setCurrentAccount==='function',
       accounts:(l||[]).map(function(a){return {id:String(a.id),name:a.name,type:a.type,title:a.title,current:String(a.id)===cur}})}})()`,
   // cambia de subcuenta por la API interna (sin clics) y espera a que el id actual Y el nombre visible coincidan
-  switchAccount: (id, name) => `(async function(){${PAGE}var ab=tvBroker(tvTrading());if(!ab||typeof ab.setCurrentAccount!=='function')return {error:'no-switch-api'};var T=performance.now(),id=${JSON.stringify(String(id))},nm=${JSON.stringify(String(name || ''))};
+  switchAccount: (id, name) => `(async function(){${PAGE}${CAMBIO_JS}var ab=tvBroker(tvTrading());if(!ab||typeof ab.setCurrentAccount!=='function')return {error:'no-switch-api'};var id=${JSON.stringify(String(id))},nm=${JSON.stringify(String(name || ''))};
     var t0=tvTrading();if(String(tvWv(ab.currentAccount()))!==id){try{if(document.visibilityState==='visible'&&document.hasFocus())return {ok:false,error:'TradingView está en primer plano: no se cambia de cuenta (minimízalo o cámbiala tú)'}}catch(e){}
       var bz=null;try{var ps=((await ab.positions())||[]).filter(function(x){return x&&Number(x.qty)!==0}),wo=(tvWv(t0._ordersService.activeOrders())||[]);if(ps.length||wo.length)bz=ps.length+' posición(es) y '+wo.length+' orden(es) abiertas en la cuenta activa'}catch(e){bz='no pude leer posiciones/órdenes ('+e.message+')'}
-      if(bz)return {ok:false,error:'no se cambia de cuenta: '+bz};ab.setCurrentAccount(id)}
-    while(performance.now()-T<6000){var n=document.querySelector('[class*=accountName]');if(String(tvWv(ab.currentAccount()))===id&&(!nm||(n&&n.innerText.trim()===nm))){await new Promise(function(z){setTimeout(z,1000)});try{await ab.positions();tvWv(tvTrading()._ordersService.activeOrders())}catch(e){return {ok:false,error:'recarga de posiciones/órdenes: '+e.message}}if(String(tvWv(ab.currentAccount()))!==id)return {ok:false,error:'la cuenta cambió durante la espera'};var np=0,no=0;try{np=((await ab.positions())||[]).filter(function(x){return x&&Number(x.qty)!==0}).length;no=(tvWv(tvTrading()._ordersService.activeOrders())||[]).length}catch(e){return {ok:false,error:'relectura: '+e.message}}if(np||no)return {ok:false,error:'la cuenta '+nm+' ya tiene '+np+' posición(es) y '+no+' orden(es): no se opera'};return {ok:true,ms:Math.round(performance.now()-T)}}await new Promise(function(z){setTimeout(z,100)})}
-    return {ok:false,error:'la cuenta no quedó activa',current:String(tvWv(ab.currentAccount()))}})()`,
+      if(bz)return {ok:false,error:'no se cambia de cuenta: '+bz}}
+    var lista=[];try{lista=await ab.accountsMetainfo()||[]}catch(e){lista=[]}
+    var acc=(lista||[]).find(function(a){return a&&String(a.id)===id})||{id:id,name:nm};if(nm&&!acc.name)acc.name=nm;
+    return tvActivarCuenta(ab,acc,lista)})()`,
   position: root => `(async function(){${PAGE}var t=tvTrading(),ab=tvBroker(t);if(!ab)return {error:'no-api'};var R=${JSON.stringify(root)};var p=await tvPos(ab,R);if(!p)return tvPos.lastErr?{transient:tvPos.lastErr}:null;
     var xo=[];try{xo=(await ab.orders())||[]}catch(e){}var e=p.extra||{},bpl=e.pl!=null?e.pl:(p.pl!=null?p.pl:p.unrealizedPl),so=tvStopOrder(t,p,xo);
     var cpx=tvChartPx(),pv=R==='MNQ'?2:20,sd=p.side===1?1:-1,cpl=cpx!=null?Math.round((cpx-p.avgPrice)*sd*pv*Math.abs(p.qty)*100)/100:null,hasB=typeof bpl==='number';
@@ -304,22 +344,22 @@ export const js = {
   // Bid/ask/último justo antes de placeOrder. El cierre de la vela viaja aparte y no se usa como precio de entrada.
   cotizacion: `(function(){try{var ms=window.TradingViewApi._activeChartWidgetWV.value()._chartWidget.model().mainSeries();var q=(ms.quotes&&ms.quotes())||{};var bar=null;try{bar=ms.bars().last().value[4]}catch(e){}function t(v){return v!=null&&v!==''?+v:null}return {bid:q.bid!=null?+q.bid:null,ask:q.ask!=null?+q.ask:null,last:q.last!=null?+q.last:(q.trade!=null?+q.trade:null),bar:typeof bar==='number'?bar:null,symbol:ms.symbol(),askTime:t(q.askTime!=null?q.askTime:q.ask_time),bidTime:t(q.bidTime!=null?q.bidTime:q.bid_time),lastTime:t(q.lastTime!=null?q.lastTime:(q.last_time!=null?q.last_time:q.trade_time)),leido:Date.now()}}catch(e){return {error:e.message}}})()`,
   // Una sola ida a TradingView: cuenta (y cambio si hace falta), sin posición, contrato del chart.
-  preparar: (accountId, accountName, symbol) => `(async function(){${PAGE}var t=tvTrading(),ab=tvBroker(t);if(!tvBrokerId(ab))return {error:'No active broker'};
+  preparar: (accountId, accountName, symbol) => `(async function(){${PAGE}${CAMBIO_JS}var t=tvTrading(),ab=tvBroker(t);if(!tvBrokerId(ab))return {error:'No active broker'};
     var want=${JSON.stringify(String(accountId || ''))},esperada=${JSON.stringify(String(accountName || ''))},root=${JSON.stringify(symbol)};
     var meta={};try{meta=ab._brokerMetainfo||{}}catch(e){}
     var nombre=function(){var n=document.querySelector('[class*=accountName]');return n&&n.innerText?String(n.innerText).trim():''};
     var cur=function(){try{return String(tvWv(ab.currentAccount()))}catch(e){return ''}};
-    var switchedMs=null;
+    var switchedMs=null,enFrente=false;
     if(want){var lista;try{lista=await ab.accountsMetainfo()||[]}catch(e){return {error:'no-accounts-api'}}
       var acc=(lista||[]).find(function(a){return a&&String(a.id)===want});if(!acc)return {error:'Cuenta no encontrada'};
       if(esperada&&String(acc.name)!==esperada)return {error:'La cuenta elegida no coincide con TradingView'};
-      if(cur()!==want){var t0=tvTrading();try{if(document.visibilityState==='visible'&&document.hasFocus())return {error:'TradingView está en primer plano: no se cambia de cuenta (minimízalo o cámbiala tú)'}}catch(e){}
+      if(cur()!==want){var t0=tvTrading();try{enFrente=document.visibilityState==='visible'&&!!document.hasFocus()}catch(e){}
         var bz=null;try{var ps=((await ab.positions())||[]).filter(function(x){return x&&Number(x.qty)!==0}),wo=(tvWv(t0._ordersService.activeOrders())||[]);if(ps.length||wo.length)bz=ps.length+' posición(es) y '+wo.length+' orden(es) abiertas en la cuenta activa'}catch(e){bz='no pude leer posiciones/órdenes ('+(e&&e.message||e)+')'}
-        if(bz)return {error:'no se cambia de cuenta: '+bz};var T=performance.now();ab.setCurrentAccount(want);var okSw=false,nm=String(acc.name||'');
-        while(performance.now()-T<6000){var n=document.querySelector('[class*=accountName]');if(cur()===want&&(!nm||(n&&n.innerText.trim()===nm))){await new Promise(function(z){setTimeout(z,1000)});try{await ab.positions();tvWv(tvTrading()._ordersService.activeOrders())}catch(e){return {error:'recarga de posiciones/órdenes: '+e.message}}if(cur()!==want)return {error:'la cuenta cambió durante la espera'};var np=0,noo=0;try{np=((await ab.positions())||[]).filter(function(x){return x&&Number(x.qty)!==0}).length;noo=(tvWv(tvTrading()._ordersService.activeOrders())||[]).length}catch(e){return {error:'relectura: '+e.message}}if(np||noo)return {error:'la cuenta '+nm+' ya tiene '+np+' posición(es) y '+noo+' orden(es): no se opera'};okSw=true;switchedMs=Math.round(performance.now()-T);break}await new Promise(function(z){setTimeout(z,100)})}
-        if(!okSw)return {error:'la cuenta no quedó activa',current:cur()}}}
+        if(bz)return {error:'no se cambia de cuenta: '+bz+(enFrente?' · TradingView en primer plano':'')};
+        var act=await tvActivarCuenta(ab,acc,lista);if(!act||!act.ok)return {error:(act&&act.error)||'La cuenta no quedó activa',current:act&&act.current};switchedMs=act.ms}}
     var name=nombre();if(!name){try{var l2=await ab.accountsMetainfo();var hit=(l2||[]).find(function(a){return a&&String(a.id)===cur()});if(hit&&hit.name)name=String(hit.name).trim()}catch(e){}}
-    if(want&&esperada&&name&&name!==esperada)return {error:'La cuenta activa es '+name+', no '+esperada+': no se opera'};
+    if(want&&cur()===want){if(esperada)name=esperada;}
+    else if(want&&esperada&&name&&name!==esperada&&name.indexOf(esperada)!==0)return {error:'La cuenta activa es '+name+' (id '+cur()+'), no '+esperada+' (id '+want+'): no se opera',current:cur()};
     var ya=await tvPos(ab,root);if(ya)return {error:'Ya hay una posición de '+root+' en '+(name||'?')+': no se opera'};
     var leer=function(){try{var ms=window.TradingViewApi._activeChartWidgetWV.value()._chartWidget.model().mainSeries();var fr=null;try{var si=ms.symbolInfo&&ms.symbolInfo();fr=si&&si.front_contract||null}catch(e){}return {symbol:ms.symbol(),front:fr}}catch(e){return {error:e.message}}};
     var lp=leer();if(lp.error)return {error:lp.error};
@@ -330,7 +370,7 @@ export const js = {
     var list=[c],dt=f?(c.indexOf(':')>=0?c.replace(/[^:]*$/,''):'')+String(f).replace(/^.*:/,''):null;if(dt&&/\\d!$/.test(c))list=String(idb).toLowerCase()==='paper'?[c,dt]:[dt,c];
     var trade=null;if(!ab||typeof ab.symbolInfo!=='function')trade=c;else{for(var j=0;j<list.length&&!trade;j++){try{var rr=await w(ab.symbolInfo(list[j]),5000);if(rr&&rr!=='timeout')trade=list[j]}catch(e){}}}
     if(!trade){if(!lp.front&&/\\d!$/.test(String(lp.symbol||'')))return {error:'Tradovate no acepta el continuo '+lp.symbol+' y aún no tengo el contrato fechado (front_contract). Espera 1–2 s con '+root+'1! en el chart e inténtalo de nuevo.'};return {error:'el bróker ('+idb+') no reconoce '+list.join(' ni ')}}
-    return {ok:true,accountId:cur(),name:name||null,broker:meta.title||meta.name||idb,brokerId:idb,tradeSymbol:trade,chartSymbol:lp.symbol,front:lp.front||null,switchedMs:switchedMs}})()`,
+    return {ok:true,accountId:cur(),name:name||null,broker:meta.title||meta.name||idb,brokerId:idb,tradeSymbol:trade,chartSymbol:lp.symbol,front:lp.front||null,switchedMs:switchedMs,enFrente:!!enFrente}})()`,
   place: o => `(async function(){${PAGE}var ab=tvBroker(tvTrading());if(!tvBrokerId(ab))return {error:'No active broker'};
     var prevExec=[],prevOrd=[],execError=null,histError=null,parcial=false;function idDe(x){return x&&x.id!=null?String(x.id):''}
     function cortar(p){return Promise.race([Promise.resolve().then(function(){return p}),new Promise(function(z){setTimeout(function(){z('timeout')},${SNAPSHOT_MS})})])}
@@ -398,6 +438,10 @@ export const js = {
       if(v2===PX)return {ok:true,via:'modifyOrder',verified:v2,orderId:String(lo.id),tries:tries,ms:Math.round(performance.now()-T0)}}
     return tries.length?{ok:false,error:'no verificado',orderId:lo?String(lo.id):null,tries:tries}:{error:'no-tp-found'}})()`,
   flatten: root => `(async function(){${PAGE}var ab=tvBroker(tvTrading());if(!tvBrokerId(ab))return {error:'No active broker'};var p=await tvPos(ab,${JSON.stringify(root)});if(!p)return {ok:true,flat:true};var r=await ab.closePosition(String(p.id));return {ok:r!==false}})()`,
+  // Tras un stop: cancela SL/TP que hayan quedado (tipos 1, 3 y 4) del mismo símbolo. No toca otras cuentas.
+  cancelBrackets: root => `(async function(){${PAGE}var t=tvTrading(),ab=tvBroker(t);if(!tvBrokerId(ab))return {error:'No active broker'};var R=${JSON.stringify(root)};var list=[];try{list=await tvAllOrders(t,ab)}catch(e){return {error:String(e&&e.message||e)}}
+    var n=0,e1=null;for(var i=0;i<(list||[]).length;i++){var o=list[i];if(!o||(o.status!==6&&o.status!==4))continue;if(o.type!==1&&o.type!==3&&o.type!==4)continue;if(tvRoot(o.symbol)!==tvRoot(R))continue;try{var c=await ab.cancelOrder(String(o.id));if(c!==false)n++}catch(e){e1=String(e&&e.message||e)}}
+    return e1&&!n?{error:e1}:{ok:true,n:n}})()`,
   // Mercado CON bracket, igual que la entrada: Tradovate crea un OSO con hijas OCO del tamaño que se agrega.
   // No cancela nada y no manda órdenes de salida sueltas.
   agregarMercado: ({ root, tradeSymbol, side, addQty, sl, tp }) => `(async function(){${PAGE}var R=${JSON.stringify(root)},SYM=${JSON.stringify(tradeSymbol)},SIDE=${side === 'long' ? 1 : -1},ADD=${Number(addQty) || 0},SL=${Number(sl)},TP=${Number(tp)};
@@ -475,7 +519,19 @@ export function apiDriver(evaluate, ui = null, ticker = null, o = {}) {
     async switchAccount(id, name) { return evaluate(js.switchAccount(id, name)); },
     async accountId() { return evaluate(js.accountId); },
     async account() { const a = await evaluate(js.account); return { name: a.name, broker: [a.broker, a.brokerId].filter(Boolean).join(' '), api: a.api }; },
-    async preparar(accountId, accountName, symbol) { const r = await evaluate(js.preparar(accountId, accountName, symbol)); if (!r) throw new Error('No pude preparar la orden'); if (r.error) throw new Error(r.error); return r; },
+    async preparar(accountId, accountName, symbol) {
+      const r = await evaluate(js.preparar(accountId, accountName, symbol));
+      if (!r) throw new Error('No pude preparar la orden');
+      if (r.error) {
+        let msg = String(r.error);
+        if (r.current != null && r.current !== '' && !msg.includes(String(r.current))) msg += ` · cuenta activa ${r.current}`;
+        const err = new Error(msg);
+        err.current = r.current;
+        err.pedida = r.pedida;
+        throw err;
+      }
+      return r;
+    },
     async position(symbol) { const p = await evaluate(js.position(symbol)); if (p && p.error) throw new Error(p.error); if (p && p.transient) return p; last.pos = p; return p; },
     async stop() { return last.pos ? last.pos.stop : null; },
     async lastPrice() { try { const r = await evaluate(js.lastPrice); return r && typeof r.price === 'number' ? r.price : null; } catch { return null; } },
@@ -567,6 +623,7 @@ export function apiDriver(evaluate, ui = null, ticker = null, o = {}) {
       return { ok: !!(u && u.ok), method: 'ui', via: 'ui-interno', verified: u ? (u.verified ?? null) : null, apiErr, apiAttemptMs, modifyMs: (u && u.sendMs) ?? (Date.now() - u0), confirmMs: (u && u.confirmMs) ?? 0, intentos };
     },
     async flatten(symbol) { const r = await evaluate(js.flatten(symbol)); return r.error ? 'error: ' + r.error : 'ok'; },
+    async cancelBrackets(symbol) { const r = await evaluate(js.cancelBrackets(symbol)); return r && r.error ? 'error: ' + r.error : 'ok'; },
     async agregarMercado(req) { const r = await evaluate(js.agregarMercado(req)); if (!r) throw new Error('agregar'); return r; },
     async alinearBracket(req) { const r = await evaluate(js.alinearBracket(req)); if (!r) throw new Error('bracket'); return r; },
   };
@@ -634,10 +691,61 @@ export function createColchon(driverOrFactory = defaultDriver, opts = {}) {
   const D = async () => driver || (driver = await driverOrFactory());
   const poll = opts.pollMs ?? CFG.POLL_MS, logFile = opts.logFile ?? path.join(DIR, 'colchon.log');
   let S = { state: 'idle', mode: null, account: null, side: null, symbol: null, qty: null, entry: null, price: null, pnl: null, sl: null, tp: null, locked: false, lockPrice: null, error: null, startedAt: null, log: [] };
-  let stopReq = false, loopP = null, trade = null;
+  let stopReq = false, loopP = null, trade = null, cuandoListo = Promise.resolve(), soltarListo = () => {};
   const evFile = path.join(path.dirname(logFile), 'colchon-eventos.jsonl'); const ev = (type, d = {}) => { try { fs.appendFileSync(evFile, JSON.stringify({ at: new Date().toISOString(), type, ...d }) + '\n'); } catch {} };
   const allow = () => loadAllow(opts.realAllowFile ?? path.join(DIR, 'real-allowlist.json'));
   const log = (...a) => { const s = `${new Date().toLocaleTimeString('en-US', { timeZone: 'America/New_York' })} ET ${a.join(' ')}`; S.log.push(s); S.log = S.log.slice(-40); try { fs.appendFileSync(logFile, s + '\n'); } catch {} };
+  const horaET = () => new Date().toLocaleString('en-US', { timeZone: 'America/New_York', hour12: false }) + ' ET';
+  function anotarRechazo(cuenta, motivo, paso) {
+    const reg = { hora: horaET(), cuenta: cuenta == null ? '' : String(cuenta), motivo: String(motivo || 'sin motivo') };
+    S.ultimoRechazo = reg;
+    log(`RECHAZO [${paso || 'inicio'}] cuenta ${reg.cuenta || '?'} · ${reg.motivo}`);
+    ev('rechazo', { hora: reg.hora, cuenta: reg.cuenta, motivo: reg.motivo, paso: paso || 'inicio' });
+    try {
+      const f = path.join(path.dirname(logFile), 'status.json');
+      let prev = {};
+      try { prev = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { prev = {}; }
+      if (!prev || typeof prev !== 'object' || Array.isArray(prev)) prev = {};
+      prev.ultimoRechazo = { hora: reg.hora, cuenta: reg.cuenta, motivo: reg.motivo };
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, JSON.stringify(prev, null, 2));
+    } catch {}
+    return reg;
+  }
+  function esTransitorio(m) {
+    const s = String(m || '');
+    if (/no se cambia de cuenta/i.test(s) && !/no pude leer/i.test(s)) return false;
+    return /sin conexión|no active broker|no-api|no-accounts-api|timeout|econn|disconnect|websocket|not open|target closed|recarga de posiciones|no pude preparar|cdp\b|bridge|se corta|socket|econnrefused|econnreset|no pude leer posiciones|relectura:/i.test(s);
+  }
+  async function asegurarPlano(motivo) {
+    const drv = await D();
+    const sym = S.symbol;
+    const n = opts.cierreIntentos ?? 4;
+    const pausa = opts.cierrePausaMs ?? 80;
+    for (let i = 1; i <= n; i++) {
+      let pos;
+      try { pos = await drv.position(sym); } catch (e) { pos = { transient: String(e.message || e) }; }
+      if (pos && pos.transient) { log(`lectura de posición falló (${motivo}) intento ${i}: ${pos.transient}`); await sleep(pausa); continue; }
+      if (!pos || !pos.qty) {
+        if (typeof drv.cancelBrackets === 'function') {
+          try { const r = await drv.cancelBrackets(sym); log(`brackets cancelados (${motivo}) -> ${typeof r === 'string' ? r : 'ok'}`); }
+          catch (e) { log(`brackets (${motivo}) error ${e.message || e}`); }
+        }
+        let pos2;
+        try { pos2 = await drv.position(sym); } catch (e) { pos2 = { transient: String(e.message || e) }; }
+        if (pos2 && pos2.transient) { await sleep(pausa); continue; }
+        if (!pos2 || !pos2.qty) { log(`cuenta plana (${motivo}) en el intento ${i}`); return true; }
+        pos = pos2;
+      }
+      log(`posición abierta (${motivo}) intento ${i}: ${pos.qty} ${sym} @ ${pos.entry ?? '?'}`);
+      try { log('flatten ->', await drv.flatten(sym)); } catch (e) { log('flatten -> error ' + (e.message || e)); }
+      if (typeof drv.cancelBrackets === 'function') {
+        try { await drv.cancelBrackets(sym); } catch (e) { log(`brackets (${motivo}) error ${e.message || e}`); }
+      }
+      await sleep(pausa);
+    }
+    return false;
+  }
   async function check() { let acc; try { acc = await (await D()).account(); } catch (e) { driver = null; return { account: {}, paper: false, msg: 'Sin conexión con TradingView (CDP 9222): ' + e.message }; } const ok = isPaper(acc.name, acc.broker), real = !ok && realAllowed(acc.name, allow()); return { account: acc, paper: ok, real, realLabel: real ? realLabel(acc.name) : null, msg: ok ? 'Paper/Demo OK' : real ? `CUENTA REAL · ${realLabel(acc.name)}` : (acc.name ? 'No pude leer esa cuenta de TradingView' : 'No veo la cuenta en TradingView') }; }
   async function loop(c, paper) {
     const st = { locked: false, fails: 0, uiTried: false }; const driver = await D(); const real = S.mode === 'real';
@@ -694,11 +802,35 @@ export function createColchon(driverOrFactory = defaultDriver, opts = {}) {
       else { log('SIMULACIÓN: no se modifica'); st.step = d.step + 1; S.step = st.step; if (st.step >= c.steps.length) st.locked = true; S.locked = true; S.lockPrice = d.price; }
     }
     try {
-      for (let i = 0; !stopReq; i++) {
+      for (let i = 0; ; i++) {
         if (S.agregando) { await sleep(wait); continue; }
+        if (paper && S.accountId && driver.accountId) {
+          const cur = await driver.accountId();
+          if (cur && cur !== S.accountId) {
+            S.cuentaCambiada = true;
+            S.error = `La cuenta activa cambió (${cur}) en mitad de la operación: se deja de vigilar SIN cerrar nada. Revisa la cuenta ${S.account && S.account.name} en TradingView.`;
+            log('ERROR', S.error);
+            log('La cuenta activa cambió: no se aplana la cuenta nueva.');
+            break;
+          }
+        }
+        if (stopReq) {
+          if (!S.cuentaCambiada && S.cerrarAlParar && (S.mode === 'paper' || S.mode === 'real')) {
+            const plana = await asegurarPlano('stop');
+            if (plana) break;
+            if (!S.vigilando) {
+              S.vigilando = true;
+              S.alerta = 'La posición sigue abierta: se sigue vigilando y se reintenta el cierre';
+              log('AVISO ' + S.alerta);
+              ev('notificacion', { texto: S.alerta });
+            } else log('sigue abierta, reintento de cierre');
+            await sleep(Math.max(wait, 200));
+            continue;
+          }
+          break;
+        }
         S.enPaso = true;
         try {
-        if (paper && S.accountId && driver.accountId) { const cur = await driver.accountId(); if (cur && cur !== S.accountId) { S.error = `La cuenta activa cambió (${cur}) en mitad de la operación: se deja de vigilar SIN cerrar nada. Revisa la cuenta ${S.account && S.account.name} en TradingView.`; log('ERROR', S.error); break; } }
         const tRead = Date.now(); let pos = await driver.position(c.symbol); const sl0 = await driver.stop(); const tSeen = Date.now();
         if (pos && pos.transient) { ev('anomalia', { kind: 'lectura_fallida_transitoria', error: pos.transient }); await sleep(wait); continue; }
         // guarda de flat: 2 lecturas vacías seguidas, el tiempo de esas dos lecturas (~450 ms) y sin órdenes hijas SL/TP activas.
@@ -772,7 +904,7 @@ export function createColchon(driverOrFactory = defaultDriver, opts = {}) {
     if (driver.ticker && !opts.noTicks) { try { await driver.ticker.stop(); } catch {} }
     const fz = Object.fromEntries(Object.entries(SRC).map(([k, x]) => [k, { lecturas: x.n, changes: x.changes, gapMedioMs: x.gaps ? Math.round(x.gapSum / x.gaps) : null, lidera: leadN[k] || 0, ultimo: x.v }]));
     S.fuentesStats = fz; ev('fuentes_fin', { modo: FZ.modo, lider: lead, fuentes: fz }); ev('ticks_fin', { ticks });
-    S.state = stopReq ? 'stopped' : (S.error ? 'error' : 'done'); if (stopReq) S.reason = 'stop'; if (S.error) S.reason = 'error'; log('loop terminado:', S.state);
+    S.state = stopReq && !S.cuentaCambiada ? 'stopped' : (S.error ? 'error' : 'done'); if (stopReq && !S.cuentaCambiada) S.reason = 'stop'; if (S.error) S.reason = 'error'; log('loop terminado:', S.state);
     const quiereBroker = S.openAt != null && typeof (opts.pnlFinalBroker || colchonHooks.pnlFinalBroker) === 'function';
     if (quiereBroker) summarize(true);
     await brokerFinal();
@@ -875,8 +1007,9 @@ export function createColchon(driverOrFactory = defaultDriver, opts = {}) {
     strategies: () => ({ ok: true, default: DEFAULT_STRATEGY, strategies: listStrategies() }),
     async accounts() { try { const r = await (await D()).accounts(); return { ok: true, ...r, accounts: r.accounts.map(a => { const papel = isPaper(a.name || '', `${r.broker || ''} ${r.brokerId || ''}`), tiene = !!String(a.name || '').trim(), re = tiene && !papel; const hint = accountHintFor(a.name); const tipo = tipoDe({ id: a.name, name: a.name, type: hint.type }); const acc = { id: a.name, name: a.name, ...hint, ...(a.balance != null ? { balance: a.balance } : {}), ...(a.equity != null ? { equity: a.equity } : {}), type: tipo }; const rules = rulesFor({ id: a.name, name: a.name, ...acc }); const pnl = acc.balance != null ? Math.round((acc.balance - rules.start) * 100) / 100 : null; return { ...a, type: tipo, ...(acc.balance != null ? { balance: acc.balance, totalPnl: pnl } : { totalPnl: null }), allowed: tiene, real: re, realLabel: re ? realLabel(a.name) : null, plan: rules.size, ...(acc.planSaldo ? { planSaldo: acc.planSaldo } : {}), scale: rules.scale, start: rules.start, planStart: rules.start, dd: rules.dd, dailyLoss: rules.dailyLoss, profitTarget: rules.profitTarget, lockTriggerOver: rules.lockTriggerOver, lockFloorOver: rules.lockFloorOver, atRisk: rules.atRisk, maxMinis: maxQtyFor('NQ', acc), maxMicros: maxQtyFor('MNQ', acc) }; }) }; } catch (e) { driver = null; return { ok: false, err: 'Sin conexión con TradingView: ' + e.message, accounts: [] }; } },
     async start(args = {}) {
-      if (S.state === 'running') return { ok: false, enCurso: true, err: 'Ya hay una operación en curso' };
-      if (acctGuard.testActive) return { ok: false, err: 'esperando lectura…', waitingLectura: true };
+      const cuenta = args.accountName || args.accountId || (S.account && S.account.name) || '';
+      if (S.state === 'running') { anotarRechazo(cuenta, 'Ya hay una operación en curso', 'en-curso'); return { ok: false, enCurso: true, err: 'Ya hay una operación en curso', anotado: true }; }
+      if (acctGuard.testActive) { anotarRechazo(cuenta, 'esperando lectura…', 'lectura'); return { ok: false, err: 'esperando lectura…', waitingLectura: true, anotado: true }; }
       acctGuard.testActive = true;
       try {
         if (acctGuard.fullRead) {
@@ -884,92 +1017,151 @@ export function createColchon(driverOrFactory = defaultDriver, opts = {}) {
           await Promise.race([Promise.resolve(acctGuard.fullRead).catch(() => {}), sleep(2500)]);
         }
         let r; try { r = await this._start(args); } catch (e) { r = { ok: false, err: String(e.message || e) }; }
-        if (!r || !r.ok) { acctGuard.testActive = false; if (S.state === 'running') { S.state = 'error'; S.error = S.error || (r && r.err) || 'No se pudo iniciar'; } }
+        if (!r || !r.ok) {
+          acctGuard.testActive = false;
+          if (!(r && (r.anotado || r.closed || r.aviso || r.filled || r.avisoPanel))) anotarRechazo(cuenta, (r && r.err) || 'No se pudo iniciar', 'inicio');
+          if (S.state === 'running' && !stopReq) { S.state = 'error'; S.error = S.error || (r && r.err) || 'No se pudo iniciar'; }
+        }
         return r || { ok: false, err: 'No se pudo iniciar' };
-      } catch (e) { acctGuard.testActive = false; if (S.state === 'running') S.state = 'error'; return { ok: false, err: String(e.message || e) }; }
+      } catch (e) { acctGuard.testActive = false; if (S.state === 'running' && !stopReq) S.state = 'error'; anotarRechazo(cuenta, String(e.message || e), 'inicio'); return { ok: false, err: String(e.message || e), anotado: true }; }
     },
     async _start({ side = 'long', symbol = DEFAULT.symbol, qty, accountId, accountName, strategyId, tClick, stopProfito } = {}) {
       const tServer = Date.now();
       const tiempos = { clickServidor: tClick != null && Number.isFinite(+tClick) ? tServer - +tClick : null };
-      const strat = getStrategy(strategyId == null || strategyId === '' ? DEFAULT_STRATEGY : strategyId); if (!strat) return { ok: false, err: `Estrategia desconocida: ${strategyId}` };
-      if (!['long', 'short'].includes(side) || !(symbol in SIZES)) return { ok: false, err: 'Parámetros inválidos' };
+      let cuentaVista = accountName != null && accountName !== '' ? String(accountName) : (accountId != null ? String(accountId) : '');
+      const negar = (motivo, paso, extra) => { anotarRechazo(cuentaVista, motivo, paso); return Object.assign({ ok: false, err: String(motivo), anotado: true }, extra); };
+      const strat = getStrategy(strategyId == null || strategyId === '' ? DEFAULT_STRATEGY : strategyId); if (!strat) return negar(`Estrategia desconocida: ${strategyId}`, 'estrategia');
+      if (!['long', 'short'].includes(side) || !(symbol in SIZES)) return negar('Parámetros inválidos', 'parametros');
       qty = qty == null || qty === '' ? ((strat.params.DEFAULT_QTY || {})[symbol] ?? (symbol === DEFAULT.symbol ? DEFAULT.qty : 1)) : Number(qty);
-      if (!Number.isInteger(qty) || qty < 1) return { ok: false, err: `Cantidad inválida: ${symbol} entre 1 y ${maxQtyFor(symbol, {})}` };
+      if (!Number.isInteger(qty) || qty < 1) return negar(`Cantidad inválida: ${symbol} entre 1 y ${maxQtyFor(symbol, {})}`, 'cantidad');
       const desdePanel = tClick != null || accountName != null;
-      if (desdePanel && (accountId == null || accountId === '')) return { ok: false, err: 'Elige una cuenta' };
+      if (desdePanel && (accountId == null || accountId === '')) return negar('Elige una cuenta', 'cuenta');
       const nombrePedido = accountName != null ? String(accountName) : '';
       if (nombrePedido) {
         const hint0 = accountHintFor(nombrePedido), max0 = maxQtyFor(symbol, hint0);
-        if (qty > max0) return { ok: false, err: `Cantidad inválida: ${symbol} entre 1 y ${max0}` };
+        if (qty > max0) return negar(`Cantidad inválida: ${symbol} entre 1 y ${max0}`, 'cantidad');
       }
-      const tPrep = Date.now(); let prep;
-      try { prep = await (await D()).preparar(accountId || '', nombrePedido, symbol); }
-      catch (e) { return { ok: false, err: String(e.message || e) }; }
+      const tPrep = Date.now(); let prep = null, prepErr = null;
+      const topePrep = (opts.prepararReintentos ?? 2) + 1;
+      for (let intento = 1; intento <= topePrep; intento++) {
+        try { prep = await (await D()).preparar(accountId || '', nombrePedido, symbol); prepErr = null; break; }
+        catch (e) {
+          prep = null;
+          prepErr = String(e.message || e);
+          if (e && e.current != null && e.current !== '' && !prepErr.includes(String(e.current))) prepErr += ` · cuenta activa ${e.current}`;
+          if (intento < topePrep && esTransitorio(prepErr)) { log(`preparar falló (${prepErr}), reintento ${intento} de ${topePrep - 1}`); await sleep(opts.reintentoMs ?? 350); continue; }
+          log(`preparar rechazado${e && e.current != null ? ' · activa ' + e.current : ''}: ${prepErr}`);
+          break;
+        }
+      }
+      if (!prep) return negar(prepErr || 'No se pudo preparar', 'preparar');
       tiempos.preparar = Date.now() - tPrep;
-      const name = prep.name || nombrePedido || '';
+      const name = prep.name || nombrePedido || ''; cuentaVista = name || cuentaVista;
       const brokerTxt = [prep.broker, prep.brokerId].filter(Boolean).join(' ');
       const paper = isPaper(name, brokerTxt), real = !paper && realAllowed(name, allow());
       const chk = { account: { name: name || null, broker: brokerTxt, api: true }, paper, real, realLabel: real ? realLabel(name) : null, msg: paper ? 'Paper/Demo OK' : real ? `CUENTA REAL · ${realLabel(name)}` : (name ? 'No pude leer esa cuenta de TradingView' : 'No veo la cuenta en TradingView') };
       const exec = paper || real;
-      if ((desdePanel || (accountId != null && accountId !== '')) && !exec) return { ok: false, blocked: true, err: chk.msg };
-      if (accountId && prep.accountId && String(prep.accountId) !== String(accountId)) return { ok: false, err: 'La cuenta activa no es la elegida: no se opera' };
+      if ((desdePanel || (accountId != null && accountId !== '')) && !exec) return negar(chk.msg, 'permiso', { blocked: true });
+      if (accountId && prep.accountId && String(prep.accountId) !== String(accountId)) return negar('La cuenta activa no es la elegida: no se opera', 'cuenta-activa');
       const hint = accountHintFor(name);
-      { const maxQ = maxQtyFor(symbol, hint); if (qty > maxQ) return { ok: false, err: `Cantidad inválida: ${symbol} entre 1 y ${maxQ}` }; }
+      { const maxQ = maxQtyFor(symbol, hint); if (qty > maxQ) return negar(`Cantidad inválida: ${symbol} entre 1 y ${maxQ}`, 'cantidad'); }
       const P = paramsForAccount(strat.params, hint);
       let slPts = ptsFor(P.SL_USD, symbol, qty), tpPts = ptsFor(P.TP_USD, symbol, qty), stopAbs = null;
       if (stopProfito != null && stopProfito !== '') {
         const stopN = Number(stopProfito);
-        if (!Number.isFinite(stopN) || stopN <= 0) return { ok: false, avisoPanel: true, err: 'El stop no es un precio' };
+        if (!Number.isFinite(stopN) || stopN <= 0) return negar('El stop no es un precio', 'ajuste', { avisoPanel: true });
         let qv = null;
-        try { qv = await (await D()).cotizacion(); } catch (e) { return { ok: false, avisoPanel: true, err: 'No hay precio vivo para el ajuste' }; }
+        try { qv = await (await D()).cotizacion(); } catch (e) { return negar('No hay precio vivo para el ajuste', 'ajuste', { avisoPanel: true }); }
         const det0 = detallePrecio(side, qv, Date.now());
         const br0 = bracketDesdeStop(side, det0 && det0.precio, stopN);
-        if (!br0) { log('Ajustar a último Profito: no se envía, el stop queda del lado incorrecto'); return { ok: false, avisoPanel: true, err: 'El stop queda del lado incorrecto' }; }
+        if (!br0) { log('Ajustar a último Profito: no se envía, el stop queda del lado incorrecto'); return negar('El stop queda del lado incorrecto', 'ajuste', { avisoPanel: true }); }
         stopAbs = br0.stopLoss; slPts = Math.abs(br0.precio - br0.stopLoss); tpPts = Math.abs(br0.takeProfit - br0.precio);
         log(`Ajustar a último Profito: stop ${br0.stopLoss} · TP ${br0.takeProfit} · ${qty} ${symbol}`);
       }
       const c = { side, symbol, qty, P, strategy: { id: strat.id, name: strat.name }, steps: stepsFor(symbol, qty, P) };
       trade = c;
-      S = { ...S, pnlBroker: null, summary: null, reason: null, lockTarget: null, lockPending: false, openAt: null, closeAt: null, lockAt: null, tpPrice: null, latency: null, state: 'running', strategy: { id: strat.id, name: strat.name }, P, steps: stepsFor(symbol, qty, P), step: 0, pasos: [], mode: chk.paper ? 'paper' : chk.real ? 'real' : 'simulacion', realLabel: chk.realLabel || null, alerta: null, emptyN: 0, emptySince: null, kidsWarned: false, fuentesStats: null, account: chk.account, side, symbol, qty, entry: null, price: null, pnl: null, sl: null, slVisto: null, tpVisto: null, tp: tpPts, stopProfito: stopAbs, locked: false, lockPrice: null, promedio: null, qtyProm: null, error: null, startedAt: new Date().toISOString(), log: [] };
-      stopReq = false;
+      S = { ...S, pnlBroker: null, summary: null, reason: null, lockTarget: null, lockPending: false, openAt: null, closeAt: null, lockAt: null, tpPrice: null, latency: null, bracketsDesde: null, abriendo: false, cerrarAlParar: false, cuentaCambiada: false, vigilando: false, state: 'running', strategy: { id: strat.id, name: strat.name }, P, steps: stepsFor(symbol, qty, P), step: 0, pasos: [], mode: chk.paper ? 'paper' : chk.real ? 'real' : 'simulacion', realLabel: chk.realLabel || null, alerta: null, emptyN: 0, emptySince: null, kidsWarned: false, fuentesStats: null, account: chk.account, side, symbol, qty, entry: null, price: null, pnl: null, sl: null, slVisto: null, tpVisto: null, tp: tpPts, stopProfito: stopAbs, locked: false, lockPrice: null, promedio: null, qtyProm: null, error: null, startedAt: new Date().toISOString(), log: [] };
+      stopReq = false; S.cerrarAlParar = false;
       log(`Inicio [${strat.name}] ${side === 'long' ? 'COMPRA' : 'VENTA'} ${qty} ${symbol} · SL -$${P.SL_USD} (${slPts} pts) · TP +$${P.TP_USD} (${tpPts} pts) · ${P.STEPS ? (!c.steps.length ? 'stop fijo (sin movimientos)' : 'escalones ' + c.steps.map(x => `+$${x.triggerUsd}→+$${x.lockUsd} (${x.lockPts} pts)`).join(' · ')) : `colchón +$${lockUsdFor(symbol, qty, P)} (${lockPtsFor(symbol, qty, P)} pts, ≈ +$${P.NET_USD} netos), disparo +$${triggerUsdFor(symbol, qty, P)} (${triggerPtsFor(symbol, qty, P)} pts)`} · cuenta ${chk.account.name || '?'}${strat.params.SCALE_BY_SIZE ? ' · plan ' + accountPlanSize(hint) : ''} -> ${chk.msg}`);
       if (prep.switchedMs != null) log(`Cuenta cambiada a ${name} por API (${(prep.switchedMs / 1000).toFixed(2)} s, verificada)`);
+      if (prep.enFrente) log(`TradingView estaba en primer plano y la cuenta activa estaba plana: se cambió a ${name} y se abre`);
       if (chk.real) log(`CUENTA REAL · ${chk.realLabel} · sin confirmación (desactivada)`);
-      if (!exec) { log('BLOQUEADO: solo Paper/Demo o cuenta real permitida. No se envía ninguna orden.'); S.state = 'blocked'; return { ok: false, blocked: true, err: chk.msg, status: S }; }
+      if (!exec) { log('BLOQUEADO: solo Paper/Demo o cuenta real permitida. No se envía ninguna orden.'); S.state = 'blocked'; anotarRechazo(cuentaVista, chk.msg, 'permiso'); return { ok: false, blocked: true, err: chk.msg, status: S, anotado: true }; }
       const drv = await D(); S.accountId = prep.accountId || null; S.tradeSymbol = prep.tradeSymbol || null;
       const marcas = {};
-      const op = await drv.openBracket({ ...c, slPts, tpPts, stopAbs, tradeSymbol: prep.tradeSymbol, fillWaitMs: opts.fillWaitMs, adoptMs: opts.adoptMs, marcar: m => Object.assign(marcas, m) });
-      tiempos.cotizacion = marcas.cotizacion ?? null; tiempos.snapshot = marcas.snapshot ?? null; tiempos.placeOrder = marcas.placeOrder ?? null; tiempos.posicion = marcas.posicion ?? null;
-      tiempos.total = Date.now() - (tClick != null && Number.isFinite(+tClick) ? +tClick : tServer);
-      if (marcas.fuente) log(lineaPrecio(marcas));
-      if (marcas.execError) log('No pude leer las ejecuciones: ' + marcas.execError);
-      const especial = op && typeof op === 'object';
-      const texto = especial ? String(op.texto || '') : String(op);
-      if (especial && op.avisoPanel) {
-        S.state = 'idle'; S.error = null; S.reason = null;
-        log('Ajustar a último Profito: no se envía, el stop queda del lado incorrecto');
-        return { ok: false, avisoPanel: true, err: texto || 'El stop queda del lado incorrecto' };
+      loopP = null;
+      cuandoListo = new Promise(r => { soltarListo = r; });
+      S.abriendo = true;
+      let mira = null;
+      if (opts.verEntrada) {
+        mira = setInterval(() => {
+          if (!S.abriendo || S.entry != null) return;
+          D().then(d => d.position(S.symbol)).then(p => { if (S.abriendo && p && p.qty && p.entry != null) S.entry = p.entry; }).catch(() => {});
+        }, 150);
       }
-      log('open ->', texto);
-      log(lineaTiempos(tiempos));
-      if (especial && op.cerrado) {
-        S.state = 'done'; S.reason = 'flat'; S.error = null; S.entry = op.entry ?? null; if (op.exit != null) S.price = op.exit;
-        S.openAt = Date.now(); S.closeAt = Date.now();
-        return { ok: false, filled: true, closed: true, aviso: true, err: texto, status: S };
+      let op;
+      try {
+        op = await drv.openBracket({ ...c, slPts, tpPts, stopAbs, tradeSymbol: prep.tradeSymbol, fillWaitMs: opts.fillWaitMs, adoptMs: opts.adoptMs, marcar: m => Object.assign(marcas, m) });
+        tiempos.cotizacion = marcas.cotizacion ?? null; tiempos.snapshot = marcas.snapshot ?? null; tiempos.placeOrder = marcas.placeOrder ?? null; tiempos.posicion = marcas.posicion ?? null;
+        tiempos.total = Date.now() - (tClick != null && Number.isFinite(+tClick) ? +tClick : tServer);
+        if (marcas.fuente) log(lineaPrecio(marcas));
+        if (marcas.execError) log('No pude leer las ejecuciones: ' + marcas.execError);
+        const especial = op && typeof op === 'object';
+        const texto = especial ? String(op.texto || '') : String(op);
+        const pararYa = !!(stopReq && S.cerrarAlParar && (S.mode === 'paper' || S.mode === 'real'));
+        if (pararYa) log('la apertura terminó y había un stop: se aplana ahora, con la orden ya resuelta');
+        if (especial && op.avisoPanel && !pararYa) {
+          S.state = 'idle'; S.error = null; S.reason = null;
+          log('Ajustar a último Profito: no se envía, el stop queda del lado incorrecto');
+          anotarRechazo(cuentaVista, texto || 'El stop queda del lado incorrecto', 'ajuste');
+          return { ok: false, avisoPanel: true, err: texto || 'El stop queda del lado incorrecto', anotado: true };
+        }
+        log('open ->', texto);
+        log(lineaTiempos(tiempos));
+        if (pararYa) {
+          const plana = await asegurarPlano('apertura');
+          if (plana) {
+            if (S.entry == null && especial && op.entry != null) S.entry = op.entry;
+            if (S.openAt == null) S.openAt = Date.now();
+            S.closeAt = Date.now();
+            S.state = 'stopped'; S.reason = 'stop'; S.error = null;
+            summarize(true);
+            log('loop terminado: stopped');
+            acctGuard.testActive = false;
+            loopP = Promise.resolve();
+            if (texto.startsWith('error') || (especial && (op.avisoPanel || op.lectura))) return { ok: false, err: texto, status: S, anotado: true };
+            return { ok: true, status: S };
+          }
+          S.vigilando = true;
+          S.alerta = 'La posición sigue abierta tras el stop: el motor sigue vigilando y reintentando el cierre';
+          log('AVISO ' + S.alerta);
+          ev('notificacion', { texto: S.alerta });
+        }
+        if (especial && op.cerrado && !pararYa) {
+          S.state = 'done'; S.reason = 'flat'; S.error = null; S.entry = op.entry ?? null; if (op.exit != null) S.price = op.exit;
+          S.openAt = Date.now(); S.closeAt = Date.now();
+          return { ok: false, filled: true, closed: true, aviso: true, err: texto, status: S, anotado: true };
+        }
+        if (especial && op.lectura && !pararYa) {
+          S.state = 'done'; S.reason = 'error'; S.error = texto;
+          anotarRechazo(cuentaVista, texto, 'apertura');
+          return { ok: false, filled: false, err: texto, status: S, anotado: true };
+        }
+        if (especial && op.llenoSinPos && !pararYa) {
+          S.state = 'done'; S.reason = op.cerrado ? 'flat' : 'error'; S.error = null; S.entry = op.entry ?? null; if (op.exit != null) S.price = op.exit;
+          S.openAt = Date.now(); S.closeAt = Date.now();
+          return { ok: false, filled: true, closed: !!op.cerrado, err: texto, status: S, anotado: true };
+        }
+        { const lo = drv.lastOpen ? drv.lastOpen() : null; Object.assign(S, { ajusteHecho: false, ajuste: null, slPts, tpPts, ref: lo ? lo.ref : null, tpRef: lo ? lo.tp : null }); }
+        if (texto.startsWith('error') && !pararYa) { S.state = 'error'; S.error = texto; S.reason = 'error'; summarize(); anotarRechazo(cuentaVista, texto, 'apertura'); return { ok: false, err: texto, status: S, anotado: true }; }
+        loopP = loop(c, true).finally(() => { acctGuard.testActive = false; });
+        return { ok: true, status: S };
+      } finally {
+        if (mira) clearInterval(mira);
+        S.abriendo = false;
+        if (!loopP) loopP = Promise.resolve();
+        const soltar = soltarListo; soltarListo = () => {}; soltar();
       }
-      if (especial && op.lectura) {
-        S.state = 'done'; S.reason = 'error'; S.error = texto;
-        return { ok: false, filled: false, err: texto, status: S };
-      }
-      if (especial && op.llenoSinPos) {
-        S.state = 'done'; S.reason = op.cerrado ? 'flat' : 'error'; S.error = null; S.entry = op.entry ?? null; if (op.exit != null) S.price = op.exit;
-        S.openAt = Date.now(); S.closeAt = Date.now();
-        return { ok: false, filled: true, closed: !!op.cerrado, err: texto, status: S };
-      }
-      { const lo = drv.lastOpen ? drv.lastOpen() : null; Object.assign(S, { ajusteHecho: false, ajuste: null, slPts, tpPts, ref: lo ? lo.ref : null, tpRef: lo ? lo.tp : null }); }
-      if (texto.startsWith('error')) { S.state = 'error'; S.error = texto; S.reason = 'error'; summarize(); return { ok: false, err: texto, status: S }; }
-      loopP = loop(c, true).finally(() => { acctGuard.testActive = false; });
-      return { ok: true, status: S };
     },
     async add({ addQty } = {}) {
       if (S.state !== 'running' || !trade) {
@@ -1064,7 +1256,26 @@ export function createColchon(driverOrFactory = defaultDriver, opts = {}) {
       finally { S.agregando = false; }
       } finally { S.agregando = false; }
     },
-    async stop({ flatten = false } = {}) { stopReq = true; if (flatten && (S.mode === 'paper' || S.mode === 'real')) log('flatten ->', await (await D()).flatten(S.symbol)); await loopP; return { ok: true, status: S }; },
+    async stop({ flatten = false } = {}) {
+      S.cerrarAlParar = !!flatten;
+      stopReq = true;
+      if (S.abriendo) log('stop durante la apertura: se anota y se aplana cuando termine el fill');
+      await cuandoListo;
+      if (!flatten) { if (loopP) await loopP; return { ok: true, status: S }; }
+      const limite = Date.now() + (opts.stopEsperaMs ?? 12000);
+      while (S.state === 'running' && Date.now() < limite) await sleep(40);
+      if (S.state === 'running') {
+        if (!S.alerta) {
+          S.alerta = 'La posición sigue abierta: el motor sigue vigilando y reintentando el cierre';
+          log('AVISO ' + S.alerta);
+          ev('notificacion', { texto: S.alerta });
+        }
+        return { ok: true, vigilando: true, status: S };
+      }
+      if (loopP) await loopP;
+      return { ok: true, status: S };
+    },
+    anotarRechazo: ({ cuenta, motivo, paso } = {}) => { anotarRechazo(cuenta, motivo, paso || 'cliente'); return { ok: true, ultimoRechazo: S.ultimoRechazo }; },
     status: () => S,
     summary: () => last || (() => { try { return JSON.parse(fs.readFileSync(path.join(DIR, 'colchon-resumen.json'), 'utf8')); } catch { return null; } })(),
   };

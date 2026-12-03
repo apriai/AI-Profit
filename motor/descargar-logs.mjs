@@ -110,13 +110,21 @@ function cuentaEstado(a) {
   });
 }
 
+function rechazoEstado(r) {
+  if (!r || typeof r !== 'object') return null;
+  if (r.hora == null && r.motivo == null && r.cuenta == null) return null;
+  return { hora: r.hora || null, cuenta: r.cuenta == null ? '' : String(r.cuenta), motivo: r.motivo == null ? '' : String(r.motivo) };
+}
+
 export function armarStatus(info = {}) {
   const cuentas = info.cuentas && typeof info.cuentas === 'object' ? Object.values(info.cuentas).map(cuentaEstado).filter(Boolean) : [];
+  const ultimo = rechazoEstado(info.ultimoRechazo) || rechazoEstado(info.colchon && info.colchon.ultimoRechazo);
   return redactar({
     version: info.version || null,
     os: { platform: os.platform(), release: os.release(), arch: os.arch() },
     timestamp: (info.ahora || new Date()).toISOString(),
     conexion: info.conexion || null,
+    ultimoRechazo: ultimo,
     cuentas,
     granja: {
       resumenTradingView: info.resumenTradingView !== false,

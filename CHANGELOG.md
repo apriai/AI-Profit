@@ -10,6 +10,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.20] — 2026-12-03
+### Arreglado
+- **Un BUY cambia de cuenta igual con TradingView delante, oculto o minimizado.** Se confirma con `currentAccount` del bróker, no con el nombre pintado. `setCurrentAccount` se reintenta hasta 3 veces, unos 10 s. Estar en primer plano no bloquea ese BUY. Si la cuenta activa tiene posición u órdenes, no se cambia. Si no llega a activarse, no se opera.
+- **Un cierre pedido mientras la orden se abre no deja la posición sola.** Se anota, se espera el fill, se aplana, se cancelan los brackets y no se da por cerrado hasta ver la cuenta plana. Si la cuenta activa cambió a mitad, no se toca la cuenta nueva.
+- **Cada rechazo de arranque queda escrito.** Cuenta, motivo y paso van a `colchon.log` y a `colchon-eventos.jsonl`. Si el cambio no cuaja, el motivo dice cuál seguía activa y cuál se pidió. `status.json` guarda `ultimoRechazo`. Bloqueado muestra ese texto.
 ## [0.13.19] — 2026-12-02
 ### Arreglado
 - **La × de una estrategia propia solo quita esa estrategia de la lista.** No cierra el panel, no cierra el menú ni el cuadro de Estrategia propia, y no rearma la tarjeta. Si la borrada era la elegida, queda Evaluación y se guarda esa elección. Si no lo era, la elección no cambia. Sigue pidiendo confirmación y usa el mismo `DELETE /api/estrategias-propias`. El refresco de cuentas, cada 30 segundos, espera a que el menú o ese cuadro se cierren, para no comerse el clic.

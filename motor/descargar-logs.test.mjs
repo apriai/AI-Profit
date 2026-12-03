@@ -58,6 +58,9 @@ assert.equal('password' in status.cuentas[0], false);
 assert.equal(status.granja.toggles.token, '[redactado]');
 assert.equal(status.granja.toggles.estrategia, 'dia-minimo-mas-colchon');
 assert.equal(status.conexion.tradingview, true);
+assert.equal(status.ultimoRechazo, null);
+const conRechazo = armarStatus({ ultimoRechazo: { hora: '12/3/2026, 09:50:15 ET', cuenta: 'LFE-TEST-028', motivo: 'Sin conexión con TradingView', paso: 'preparar' } });
+assert.deepEqual(conRechazo.ultimoRechazo, { hora: '12/3/2026, 09:50:15 ET', cuenta: 'LFE-TEST-028', motivo: 'Sin conexión con TradingView' });
 
 const r = await crearPaqueteLogs({
   dir, root, destino: dest, ahora: cuando, version: '0.10.57', topeBytes: 80,

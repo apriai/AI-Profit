@@ -57,7 +57,8 @@ const fallo = await run({ querySelector: () => null }, {
 });
 assert.equal(fallo.name, null, 'si la API falla, no inventa un nombre');
 
-assert.match(js.switchAccount('1', 'X'), /n\.innerText\.trim\(\)===nm/, 'cambiar de cuenta sigue exigiendo el nombre visible');
+assert.match(js.switchAccount('1', 'X'), /tvEtiquetasCuenta/, 'cambiar de cuenta lee la etiqueta visible, también la del botón de Tradovate');
+assert.match(js.switchAccount('1', 'X'), /Se intentó 3 veces/, 'si no cambia, se reintenta y el motivo dice cuántas veces');
 assert.match(js.switchAccount('1', 'X'), /no se opera/, 'sigue sin operar si la cuenta ya tiene posición u orden');
 
 console.log('cuenta-dom-api ok');

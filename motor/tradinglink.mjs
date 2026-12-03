@@ -474,16 +474,20 @@ http.createServer((q, r) => manejar(q, r, {
     },
   },
   gex: { estado: () => ({ ...(gexApi ? gexApi.estado() : { ok: true, signo: null, gex: null }), walls: gexWalls ? gexWalls.estado() : null }) },
-  descargarLogs: (j) => crearPaqueteLogs({
-    dir: DIR,
-    root: ROOT,
-    version: textoVersion(path.join(ROOT, 'VERSION')),
-    cuentas: state.accounts,
-    conexion,
-    colchon: (() => { const s = colchon.status(); return { state: s.state, strategy: s.strategy || null, symbol: s.symbol || null, side: s.side || null, mode: s.mode || null }; })(),
-    resumenTradingView: resumenTvActivo(DIR),
-    toggles: j && j.toggles,
-  }),
+  descargarLogs: (j) => {
+    const s = colchon.status();
+    return crearPaqueteLogs({
+      dir: DIR,
+      root: ROOT,
+      version: textoVersion(path.join(ROOT, 'VERSION')),
+      cuentas: state.accounts,
+      conexion,
+      ultimoRechazo: s.ultimoRechazo || null,
+      colchon: { state: s.state, strategy: s.strategy || null, symbol: s.symbol || null, side: s.side || null, mode: s.mode || null, ultimoRechazo: s.ultimoRechazo || null },
+      resumenTradingView: resumenTvActivo(DIR),
+      toggles: j && j.toggles,
+    });
+  },
 })).listen(PORT, '127.0.0.1', () => console.log(`Granja: http://localhost:${PORT}`));
 let lastFull = 0, lastFunded = 0, lastBusy = Date.now(); const FULL_MS = EVERY_MS, QUIET_MS = 5 * 60 * 1000;
 // PROFITO_EJECUCIONES es solo para la prueba del historial: no se abre TradingView
