@@ -11,6 +11,11 @@ name: Instalador Windows
 
 on:
   workflow_dispatch:
+    inputs:
+      saltar_e2e:
+        description: Saltar la prueba de la granja solo en este disparo manual
+        type: boolean
+        default: false
   push:
     branches:
       - main
@@ -24,6 +29,8 @@ permissions:
 
 jobs:
   granja:
+    # Un disparo manual puede saltarse la granja. Un push a main sigue exigiéndola.
+    if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.saltar_e2e == true || inputs.saltar_e2e == 'true')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,6 +57,7 @@ jobs:
 
   instalador:
     needs: granja
+    if: ${{ always() && (needs.granja.result == 'success' || needs.granja.result == 'skipped') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
