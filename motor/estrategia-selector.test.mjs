@@ -40,8 +40,17 @@ const PROPIA_INICIAL = {
 };
 
 const mockSrc = `(function(){
+  var _setInterval = window.setInterval;
+  window.setInterval = function (fn, ms) {
+    if (ms === 30000 && location.hash.indexOf("acelera-refresco") >= 0 && String(fn).indexOf("loadAccs") >= 0) ms = 250;
+    return _setInterval.call(window, fn, ms);
+  };
   var serie = ${JSON.stringify(SERIE)};
-  var propias = [${JSON.stringify(PROPIA_INICIAL)}];
+  var propiaInicial = ${JSON.stringify(PROPIA_INICIAL)};
+  var propias = [JSON.parse(JSON.stringify(propiaInicial))];
+  window.__selRestaurar = function () {
+    if (!propias.some(function (s) { return s.id === propiaInicial.id; })) propias.push(JSON.parse(JSON.stringify(propiaInicial)));
+  };
   function todas(){ return serie.concat(propias); }
   var posts = [];
   window.__selPosts = posts;
@@ -414,20 +423,166 @@ try {
     await sobrevive(SERIE[3], 'teclado');
   });
 
+  async function prepararPropia() {
+    await ev('window.__selRestaurar()');
+    await ev('window.__tlReloadStrats&&window.__tlReloadStrats()');
+    await menuAbierto();
+    await hasta(async () => {
+      const ids = await ev('(()=>{const m=document.getElementById("tlStrDropMenu");if(!m||m.hidden)return "";return [...m.querySelectorAll("[data-id]")].map(r=>r.getAttribute("data-id")).join(",")})()');
+      return String(ids).includes(PROPIA_INICIAL.id);
+    }, 8000, 'la propia no volvió al menú');
+    await tecla('Escape');
+  }
+  async function elegirRapido(s) {
+    await menuAbierto();
+    await clic('#tlStrDropMenu [data-id="' + s.id + '"] [data-pick]');
+    await hasta(async () => {
+      const st = await estado();
+      return st.phase === 'choose' && st.ls === s.id && st.lab === etiqueta(s);
+    }, 4000, 'no quedó elegida ' + s.name);
+  }
+  async function fotoPanel() {
+    return ev(`(()=>{
+      const b=document.querySelector("#prCard .strdd-btn");
+      if(b)b.dataset.tlMarca="1";
+      const q=document.querySelector("#prCard input[data-q]");
+      const a=document.querySelector("#prCard [data-acc]");
+      const pr=window.__prueba&&window.__prueba();
+      return {phase:pr&&pr.phase, qty:q&&q.value, acc:a&&a.value, ls:localStorage.getItem("tl_estrategia"), lab:(document.querySelector("#prCard .strdd-lab")||{}).textContent};
+    })()`);
+  }
+  async function assertSoloBorro(antes, id, opts) {
+    await hasta(async () => {
+      const st = await estado();
+      if (st.phase !== antes.phase || st.card !== 'block') return false;
+      if (opts.menu) {
+        const sigue = await ev('!!document.querySelector(' + JSON.stringify('#tlStrDropMenu [data-id="' + id + '"]') + ')');
+        if (sigue || !st.menu) return false;
+      }
+      if (opts.modal) {
+        if (!st.propia) return false;
+        const sigue = await ev('[...document.querySelectorAll("#tlPropia [data-list] button.use")].some(b=>(b.textContent||"").includes(' + JSON.stringify(PROPIA_INICIAL.name + ' ·') + '))');
+        if (sigue) return false;
+      }
+      if (opts.elegida) return st.ls === 'evaluacion-simple' && st.lab === 'Evaluación';
+      return st.ls === antes.ls && st.lab === antes.lab;
+    }, 4000, 'la × no terminó de quitar la propia');
+    const st = await estado();
+    assert.equal(st.phase, antes.phase, 'la × cambió la fase del panel');
+    assert.equal(st.card, 'block', 'la × cerró la tarjeta');
+    assert.equal(await ev('(document.querySelector("#prCard .strdd-btn")||{}).dataset.tlMarca'), '1', 'la × rearmó la tarjeta');
+    const ahora = await ev(`(()=>{
+      const q=document.querySelector("#prCard input[data-q]");
+      const a=document.querySelector("#prCard [data-acc]");
+      return {qty:q&&q.value, acc:a&&a.value, ls:localStorage.getItem("tl_estrategia"), lab:(document.querySelector("#prCard .strdd-lab")||{}).textContent};
+    })()`);
+    assert.equal(ahora.qty, antes.qty, 'la × cambió la cantidad');
+    assert.equal(ahora.acc, antes.acc, 'la × cambió la cuenta');
+    if (opts.elegida) {
+      assert.equal(ahora.ls, 'evaluacion-simple', 'localStorage no pasó a Evaluación');
+      assert.equal(ahora.lab, 'Evaluación', 'la etiqueta no volvió a Evaluación');
+    } else {
+      assert.equal(ahora.ls, antes.ls, 'localStorage cambió al borrar una que no estaba elegida');
+      assert.equal(ahora.lab, antes.lab, 'la etiqueta cambió al borrar una que no estaba elegida');
+    }
+    if (opts.menu) {
+      assert.equal(st.menu, true, 'la × cerró el menú');
+      assert.equal(await ev('!!document.querySelector(' + JSON.stringify('#tlStrDropMenu [data-id="' + id + '"]') + ')'), false, 'la propia sigue en el menú');
+      assert.equal(await ev('!!document.querySelector(' + JSON.stringify('#tlStrDropMenu [data-id="evaluacion-simple"]') + ')'), true, 'se quitó Evaluación del menú');
+    }
+    if (opts.modal) {
+      assert.equal(st.propia, true, 'la × cerró el modal');
+      const sigue = await ev('[...document.querySelectorAll("#tlPropia [data-list] button.use")].some(b=>(b.textContent||"").includes(' + JSON.stringify(PROPIA_INICIAL.name + ' ·') + '))');
+      assert.equal(sigue, false, 'la propia sigue en la lista del modal');
+    }
+  }
+
   await prueba('la × borra la propia elegida, el panel sigue abierto y queda Evaluación', async () => {
     await elegirMenu(PROPIA_INICIAL);
     await menuAbierto();
+    const antes = await fotoPanel();
+    const nErr = errores.length;
     const nAntes = await ev('window.__selPosts.filter(p=>p.method==="DELETE").length');
     await clic('#tlStrDropMenu [data-id="' + PROPIA_INICIAL.id + '"] [data-del]');
     await hasta(async () => (await ev('window.__selPosts.filter(p=>p.method==="DELETE").length')) > nAntes, 4000, 'la × no llamó a borrar');
-    await hasta(async () => {
-      const st = await estado();
-      return st.phase === 'choose' && st.lab === 'Evaluación';
-    }, 4000, 'al borrar la elegida no quedó Evaluación (' + JSON.stringify(await estado()) + ')');
+    await assertSoloBorro(antes, PROPIA_INICIAL.id, { elegida: true, menu: true });
+    assert.equal(errores.length, nErr, 'la × dejó un error de JavaScript');
     const ids = await menuAbierto();
     assert.equal(ids.includes(PROPIA_INICIAL.id), false, 'la propia borrada sigue en el menú');
     assert.equal(ids.includes('dos-disparos'), true, 'se borró una de serie');
     await tecla('Escape');
+  });
+
+  await prueba('la × del modal borra la propia elegida y deja el panel como estaba', async () => {
+    await prepararPropia();
+    await elegirRapido(PROPIA_INICIAL);
+    await clic('#prCard [data-propia]');
+    await hasta(() => ev('!!document.querySelector(' + JSON.stringify('#tlPropia button.del[aria-label="Borrar «' + PROPIA_INICIAL.name + '»"]') + ')'), 8000, 'la lista del modal no mostró la ×');
+    const antes = await fotoPanel();
+    const nErr = errores.length;
+    const nAntes = await ev('window.__selPosts.filter(p=>p.method==="DELETE").length');
+    await clic('#tlPropia button.del[aria-label="Borrar «' + PROPIA_INICIAL.name + '»"]');
+    await hasta(async () => (await ev('window.__selPosts.filter(p=>p.method==="DELETE").length')) > nAntes, 4000, 'la × del modal no llamó a borrar');
+    await assertSoloBorro(antes, PROPIA_INICIAL.id, { elegida: true, modal: true });
+    assert.equal(errores.length, nErr, 'la × del modal dejó un error de JavaScript');
+    await ev('window.__tlPropia&&window.__tlPropia.close()');
+  });
+
+  await prueba('la × del menú, 30 veces, solo quita la propia elegida', async () => {
+    for (let i = 1; i <= 30; i++) {
+      await prepararPropia();
+      await elegirRapido(PROPIA_INICIAL);
+      await menuAbierto();
+      const antes = await fotoPanel();
+      const nErr = errores.length;
+      const nAntes = await ev('window.__selPosts.filter(p=>p.method==="DELETE").length');
+      await clic('#tlStrDropMenu [data-id="' + PROPIA_INICIAL.id + '"] [data-del]');
+      await hasta(async () => (await ev('window.__selPosts.filter(p=>p.method==="DELETE").length')) > nAntes, 4000, 'vuelta ' + i + ': la × no llamó a borrar');
+      await assertSoloBorro(antes, PROPIA_INICIAL.id, { elegida: true, menu: true });
+      assert.equal(errores.length, nErr, 'vuelta ' + i + ': error de JavaScript');
+      await tecla('Escape');
+    }
+  });
+
+  await prueba('la × del modal, 30 veces, solo quita la propia elegida', async () => {
+    for (let i = 1; i <= 30; i++) {
+      await prepararPropia();
+      await elegirRapido(PROPIA_INICIAL);
+      await clic('#prCard [data-propia]');
+      await hasta(() => ev('!!document.querySelector(' + JSON.stringify('#tlPropia button.del[aria-label="Borrar «' + PROPIA_INICIAL.name + '»"]') + ')'), 8000, 'vuelta ' + i + ': sin × en el modal');
+      const antes = await fotoPanel();
+      const nErr = errores.length;
+      const nAntes = await ev('window.__selPosts.filter(p=>p.method==="DELETE").length');
+      await clic('#tlPropia button.del[aria-label="Borrar «' + PROPIA_INICIAL.name + '»"]');
+      await hasta(async () => (await ev('window.__selPosts.filter(p=>p.method==="DELETE").length')) > nAntes, 4000, 'vuelta ' + i + ': la × del modal no llamó a borrar');
+      await assertSoloBorro(antes, PROPIA_INICIAL.id, { elegida: true, modal: true });
+      assert.equal(errores.length, nErr, 'vuelta ' + i + ': error de JavaScript en el modal');
+      await ev('window.__tlPropia&&window.__tlPropia.close()');
+    }
+  });
+
+  await prueba('la × de una propia que no está elegida no toca la selección ni el panel', async () => {
+    await prepararPropia();
+    await elegirRapido(SERIE[0]);
+    await menuAbierto();
+    const antes = await fotoPanel();
+    const nErr = errores.length;
+    const nAntes = await ev('window.__selPosts.filter(p=>p.method==="DELETE").length');
+    await clic('#tlStrDropMenu [data-id="' + PROPIA_INICIAL.id + '"] [data-del]');
+    await hasta(async () => (await ev('window.__selPosts.filter(p=>p.method==="DELETE").length')) > nAntes, 4000, 'la × no llamó a borrar');
+    await assertSoloBorro(antes, PROPIA_INICIAL.id, { elegida: false, menu: true });
+    assert.equal(errores.length, nErr, 'error de JavaScript');
+    await prepararPropia();
+    await clic('#prCard [data-propia]');
+    await hasta(() => ev('!!document.querySelector(' + JSON.stringify('#tlPropia button.del[aria-label="Borrar «' + PROPIA_INICIAL.name + '»"]') + ')'), 8000, 'sin × en el modal');
+    const antesM = await fotoPanel();
+    const nErrM = errores.length;
+    const nAntesM = await ev('window.__selPosts.filter(p=>p.method==="DELETE").length');
+    await clic('#tlPropia button.del[aria-label="Borrar «' + PROPIA_INICIAL.name + '»"]');
+    await hasta(async () => (await ev('window.__selPosts.filter(p=>p.method==="DELETE").length')) > nAntesM, 4000, 'la × del modal no llamó a borrar');
+    await assertSoloBorro(antesM, PROPIA_INICIAL.id, { elegida: false, modal: true });
+    assert.equal(errores.length, nErrM, 'error de JavaScript en el modal');
+    await ev('window.__tlPropia&&window.__tlPropia.close()');
   });
 
   await prueba('el selector de cuenta cambia de Paper Uno a Paper Dos', async () => {
@@ -563,6 +718,28 @@ try {
     await clicHasta('#prLive [data-stop]', 'window.__demo.posts.some(p=>p.url==="/api/colchon/stop")', 'Cerrar operación');
     const stops = await ev('window.__demo.posts.filter(p=>p.url==="/api/colchon/stop")');
     assert.deepEqual(stops, [{ url: '/api/colchon/stop', body: { flatten: true } }]);
+  });
+
+  await prueba('el refresco de cuentas no cierra el menú ni se come el clic de la ×', async () => {
+    await cdp('Page.navigate', { url: pathToFileURL(htmlPath).href + '#acelera-refresco' });
+    await hasta(() => ev('!!document.getElementById("botToggle") && !!window.__prueba && !!window.__tlPropia'), 120000, 'la página del refresco');
+    await elegirMenu(PROPIA_INICIAL);
+    await menuAbierto();
+    let cierres = 0;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 1600) {
+      const abierto = await ev('!!(document.getElementById("tlStrDropMenu")&&!document.getElementById("tlStrDropMenu").hidden&&document.querySelector(' + JSON.stringify('#tlStrDropMenu [data-id="' + PROPIA_INICIAL.id + '"] [data-del]') + '))');
+      if (!abierto) cierres++;
+      await dormir(40);
+    }
+    assert.equal(cierres, 0, 'el refresco de cuentas cerró el menú mientras estaba abierto');
+    const nAntes = await ev('window.__selPosts.filter(p=>p.method==="DELETE").length');
+    await clic('#tlStrDropMenu [data-id="' + PROPIA_INICIAL.id + '"] [data-del]');
+    await hasta(async () => (await ev('window.__selPosts.filter(p=>p.method==="DELETE").length')) > nAntes, 4000, 'la × no llamó a borrar durante el refresco');
+    await hasta(async () => {
+      const st = await estado();
+      return st.phase === 'choose' && st.lab === 'Evaluación';
+    }, 4000, 'al borrar durante el refresco no quedó Evaluación');
   });
 
   if (errores.length) throw new Error('errores de JavaScript:\n' + errores.join('\n'));

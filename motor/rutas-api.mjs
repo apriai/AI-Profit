@@ -123,7 +123,7 @@ export function manejar(q, r, deps) {
         else if (q.url.startsWith('/api/colchon/stop') && q.method === 'POST') out = await deps.colchon.stop(j);
         else out = { ok: false, err: 'ruta desconocida' };
       } catch (e) { out = { ok: false, err: String(e.message || e) }; }
-      r.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      r.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
       r.end(JSON.stringify(out));
     });
     return;

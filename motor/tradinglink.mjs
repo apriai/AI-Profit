@@ -22,10 +22,12 @@ import { leerEventosDesde, inicioDiaFarm } from './eventos-ventana.mjs';
 import { crearAlgoTv } from './pine-algo.mjs';
 import { manejar } from './rutas-api.mjs';
 import { leerStore, registroNuevaEval, pnlDiaEnVivo, netoDeHistorial, lineaSinCoincidencia, tradesHistorial, corregirInicioProvisional, inicioCuentaNueva, granjaConHistoria, huellaPrevia, FUENTE_CUENTA_NUEVA } from './sesion-saldo.mjs';
+import { completarDia, guardadosDe, mismaLista, gruposCuenta, unirEjecuciones, preferirTrade } from './trades-dia.mjs';
 const DIR = dataDir();
 console.log('datos:', DIR);
 const TV = TV_CLI;
-const PORT = 8787, EVERY_MS = 5 * 60 * 1000;
+const puertoPedido = Number(process.env.PROFITO_PUERTO);
+const PORT = Number.isInteger(puertoPedido) && puertoPedido >= 1 && puertoPedido <= 65535 ? puertoPedido : 8787, EVERY_MS = 5 * 60 * 1000;
 const tv = (...a) => new Promise(r => execFile(process.execPath, [TV, ...a], (e, o) => { try { r(JSON.parse(o)); } catch { r({ success: false }); } }));
 const ev = async js => (await tv('ui', 'eval', js)).result;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -214,7 +216,7 @@ function tradesFarm(dia, desdeMs) { let L = []; try { L = conPnlExacto(leerEvent
   return { dia, total: Math.round(v.reduce((a, t) => a + t.pnl, 0) * 100) / 100, n: out.length, ganados: v.filter(t => t.pnl > 0).length, trades: out.reverse(), dias: [...new Set([...diasConTrades(), ...diasHist()])].sort().reverse() }; }
 const HDIR = path.join(DIR, 'historial');
 const hKey = t => `${t.at}|${t.direccion}|${t.tamano}`;
-function histLeer(dia) { try { return JSON.parse(fs.readFileSync(path.join(HDIR, `${dia}.json`), 'utf8')); } catch { return null; } }
+function histLeer(dia) { try { return JSON.parse(fs.readFileSync(path.join(HDIR, `${dia}.json`), 'utf8').replace(/^\uFEFF/, '')); } catch { return null; } }
 const sinNetoAvisado = new Set();
 function avisarSinNeto(dia, id, n) {
   const k = `${dia}|${id}`;
@@ -258,10 +260,20 @@ function aplicarNetoGuardado() {
   for (const a of Object.values(state.accounts)) { const n = netoSesionGuardado(day, a.id); if (n == null) continue; a.dayPnl = n; a.tradingDay = day; cambio = true; }
   if (cambio) { sod.daily[day] = Math.round(Object.values(state.accounts).filter(x => x.tradingDay === day && x.dayPnl != null).reduce((t, x) => t + x.dayPnl, 0) * 100) / 100; state.daily = sod.daily; }
 }
+function cubetaCuenta(h, id) {
+  const cuentas = h.cuentas ||= {};
+  if (cuentas[id]) return id;
+  const want = maskId(id);
+  for (const k of Object.keys(cuentas)) if (k === want || maskId(k) === want || maskId(k) === id) return k;
+  return id;
+}
 function histGuardar(r) { if (!r || !r.cuenta || !Array.isArray(r.trades)) return; try { fs.mkdirSync(HDIR, { recursive: true });
-  const h = histLeer(r.dia) || { dia: r.dia, cuentas: {} }; const c = h.cuentas[r.cuenta] ||= { trades: [] }; const m = new Map(c.trades.map(t => [hKey(t), t]));
-  for (const t of r.trades) if (t.fuente === 'broker') m.set(hKey(t), { ...(m.get(hKey(t)) || {}), ...t, cuenta: r.cuenta });
-  c.trades = [...m.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)); if (r.saldoDia != null) c.saldoDia = r.saldoDia; c.fuente = r.fuente; c.actualizado = new Date().toISOString();
+  const h = histLeer(r.dia) || { dia: r.dia, cuentas: {} }; const clave = cubetaCuenta(h, r.cuenta); const c = h.cuentas[clave] ||= { trades: [] }; const m = new Map(c.trades.map(t => [hKey(t), t]));
+  for (const t of r.trades) if (t.fuente === 'broker') m.set(hKey(t), preferirTrade(m.get(hKey(t)), { ...t, cuenta: clave }));
+  c.trades = [...m.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const nums = c.trades.map(t => t.pnl).filter(x => typeof x === 'number' && Number.isFinite(x));
+  if (nums.length) c.saldoDia = Math.round(nums.reduce((a, x) => a + x, 0) * 100) / 100;
+  c.fuente = r.fuente; c.actualizado = new Date().toISOString();
   const tmp = path.join(HDIR, `${r.dia}.json.tmp`); fs.writeFileSync(tmp, JSON.stringify(h, null, 1)); fs.renameSync(tmp, path.join(HDIR, `${r.dia}.json`)); } catch (e) { console.log('historial: no pude guardar', e.message); } }
 function histDia(dia, f) { const h = histLeer(dia); if (!h) return null; const cs = Object.entries(h.cuentas || {}); if (!cs.length) return null;
   const tr = cs.flatMap(([k, c]) => c.trades.map(t => ({ ...t, cuenta: k }))); const farm = f.trades.filter(x => !tr.some(t => t.granja && Math.abs(Date.parse(t.at) - Date.parse(x.at)) < 15000));
@@ -269,7 +281,30 @@ function histDia(dia, f) { const h = histLeer(dia); if (!h) return null; const c
   const sd = cs.map(([, c]) => c.saldoDia).filter(x => typeof x === 'number');
   return { dia, total: Math.round(v.reduce((a, t) => a + t.pnl, 0) * 100) / 100, saldoDia: sd.length ? Math.round(sd.reduce((a, x) => a + x, 0) * 100) / 100 : null, n: out.length, ganados: v.filter(t => t.pnl > 0).length, trades: out, dias: f.dias, cuenta: cs.length === 1 ? cs[0][0] : null, fuente: 'historial guardado (' + (cs[0][1].fuente || 'bróker') + ')' }; }
 const diaVivo = d => d === diaFarm() || d === diaFarm(Date.now() - 36e5);
-async function tradesDe(dia, opt) { const r = await tradesDe0(dia, opt); if (diaVivo(dia) && r.fuente && /bróker/.test(r.fuente) && !/^historial/.test(r.fuente)) histGuardar(r); return r; }
+const enDia = (t, dia) => { const ms = Date.parse(t && t.at); return !dia || !Number.isFinite(ms) || diaFarm(ms) === dia; };
+// Lo que ve la página. tradesDe0, si el bróker contesta, devuelve solo esos fills
+// (a veces el último). Aquí se junta con el historial ya guardado —también el de
+// una versión anterior y el de las otras cuentas— y con los cierres de la granja.
+function conListaCompleta(dia, r, trades) {
+  const ses = cerrarSesion(trades, {});
+  const grupos = gruposCuenta(ses.trades);
+  for (const g of grupos) {
+    if (!g.id) continue;
+    publicarDia(dia, g.id, cerrarSesion(g.trades, {}).neto);
+  }
+  const base = String(r.fuente || '').replace(/ · historial guardado$/, '');
+  const fuente = /historial guardado/.test(base) ? base : (base ? `${base} · historial guardado` : 'historial guardado');
+  return { ...r, trades: anotarPuntos(ses.trades), bruto: ses.bruto, total: ses.neto, totalNeto: true, saldoDia: ses.neto, resumen: ses.resumen, ganados: ses.resumen.ganados, n: ses.resumen.n, cuenta: grupos.length === 1 ? grupos[0].id : null, fuente };
+}
+async function tradesDe(dia, opt) {
+  const r = await tradesDe0(dia, opt);
+  if (diaVivo(dia) && r && r.fuente && /bróker/.test(r.fuente) && !/^historial/.test(r.fuente)) histGuardar(r);
+  const guardados = guardadosDe(histLeer(dia)).filter(t => enDia(t, dia));
+  const vivos = (r && r.trades || []).filter(t => enDia(t, dia));
+  const trades = completarDia(vivos, guardados);
+  if (mismaLista(trades, r && r.trades)) return r;
+  return conListaCompleta(dia, r, trades);
+}
 async function tradesDe0(dia, opt = {}) {
   const desdeMs = opt.desdeMs === undefined ? inicioDiaFarm(dia) : opt.desdeMs;
   const f = tradesFarm(dia, desdeMs); const b = diaVivo(dia) ? await brokerExecs(opt.fillsDesdeMs) : null;
@@ -369,9 +404,24 @@ async function metricasDe(url) {
 // Ejecuciones reales del bróker (solo lectura: ab.executions) -> trades ida y vuelta con P&L bruto (sin comisiones)
 let execCache = { at: 0, v: null };
 function cortarFills(v, sinceMs) { if (!v || !(sinceMs > 0)) return v; return { ...v, ex: (v.ex || []).filter(x => +x.time >= sinceMs) }; }
-async function brokerExecs(sinceMs) { if (execCache.v && (Date.now() - execCache.at < 20000 || colchon.status().state === 'running')) return cortarFills(execCache.v, sinceMs);
+// La prueba escribe un json {prueba:true, cuenta, ex}. Una lista vacía cuenta
+// como lectura del bróker (no como fallo de CDP): así se reproduce el día en
+// que TradingView tapa el archivo. Sin la variable, se lee TradingView igual que siempre.
+function ejecucionesFijadas() {
+  const p = process.env.PROFITO_EJECUCIONES;
+  if (!p) return null;
+  try {
+    const j = JSON.parse(fs.readFileSync(p, 'utf8'));
+    if (!j || j.prueba !== true || !Array.isArray(j.ex)) return null;
+    return { cuenta: j.cuenta || null, ex: j.ex };
+  } catch { return null; }
+}
+async function brokerExecs(sinceMs) {
+  const fija = ejecucionesFijadas();
+  if (fija) return cortarFills(fija, sinceMs);
+  if (execCache.v && (Date.now() - execCache.at < 20000 || colchon.status().state === 'running')) return cortarFills(execCache.v, sinceMs);
   let E; try { E = await cdpEvaluator(9222); const v = await Promise.race([E.evaluate(`(async function(){${PAGE}var ab=tvBroker(tvTrading());if(!ab||typeof ab.allExecutions!=='function'&&typeof ab.executions!=='function')return null;var n=null;try{var ci=tvWv(ab.currentAccount());var ms=await ab.accountsMetainfo();(ms||[]).forEach(function(m){if(String(m.id)===String(ci))n=m.name})}catch(e){}var l=null;try{l=await ab.allExecutions()}catch(e){}if(!l||!l.length){l=[];var sy=['CME_MINI:MNQZ2026','CME_MINI:NQZ2026'];try{var cs=window.TradingViewApi._activeChartWidgetWV.value().symbol();if(cs&&sy.indexOf(cs)<0)sy.push(cs)}catch(e){}for(var i=0;i<sy.length;i++){try{(await ab.executions(sy[i])||[]).forEach(function(x){if(!l.some(function(y){return String(y.id)===String(x.id)}))l.push(x)})}catch(e){}}}return {cuenta:n,ex:(l||[]).map(function(x){return {id:String(x.id),symbol:x.symbol,price:+x.price,qty:Math.abs(+x.qty),side:+x.side,time:+x.time,comm:x.commission!=null?+x.commission:null}})}})()`), sleep(6000).then(() => null)]);
-    if (v) execCache = { at: Date.now(), v }; } catch {} finally { try { E && E.close(); } catch {} }
+    if (v) execCache = { at: Date.now(), v: unirEjecuciones(execCache.v, v) }; } catch {} finally { try { E && E.close(); } catch {} }
   return cortarFills(execCache.v, sinceMs); }
 // Al cerrar, el motor pide el mismo cierre que la fila del historial (pnl tras cerrarSesion y precio de salida).
 colchonHooks.pnlFinalBroker = async ({ openAt, side, cuenta }) => { try { execCache.at = 0; const b = await brokerExecs(); if (!b || !b.ex) return null; return cierreDesdeEjecuciones(b.ex, { openAt, side, cuenta, cuentaBroker: b.cuenta }); } catch { return null; } };
@@ -436,11 +486,16 @@ http.createServer((q, r) => manejar(q, r, {
   }),
 })).listen(PORT, '127.0.0.1', () => console.log(`Granja: http://localhost:${PORT}`));
 let lastFull = 0, lastFunded = 0, lastBusy = Date.now(); const FULL_MS = EVERY_MS, QUIET_MS = 5 * 60 * 1000;
-cycle(); setInterval(cycle, 30 * 1000);
-
-const guardarHist = () => { for (const d of new Set([diaFarm(), diaFarm(Date.now() - 36e5)])) tradesDe(d).catch(() => {}); };
-setInterval(guardarHist, 3 * 60 * 1000);
-setTimeout(guardarHist, 15000);
+// PROFITO_EJECUCIONES es solo para la prueba del historial: no se abre TradingView
+// ni se recorren cuentas. En la granja de verdad esa variable no está.
+if (process.env.PROFITO_EJECUCIONES) {
+  console.log('ejecuciones de prueba: no se lee TradingView ni se recorren las cuentas');
+} else {
+  cycle(); setInterval(cycle, 30 * 1000);
+  const guardarHist = () => { for (const d of new Set([diaFarm(), diaFarm(Date.now() - 36e5)])) tradesDe(d).catch(() => {}); };
+  setInterval(guardarHist, 3 * 60 * 1000);
+  setTimeout(guardarHist, 15000);
+}
 
 let reinstalarAlgo = () => {};
 let gexWalls = null;

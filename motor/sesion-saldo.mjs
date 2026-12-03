@@ -75,7 +75,7 @@ export function huellaPrevia(dir, session, id, store = null) {
         const mm = f.match(/^(\d{4}-\d{2}-\d{2})\.json$/);
         if (!mm || mm[1] >= session) continue;
         let h = null;
-        try { h = JSON.parse(fs.readFileSync(path.join(dir, 'historial', f), 'utf8')); } catch { continue; }
+        try { h = JSON.parse(fs.readFileSync(path.join(dir, 'historial', f), 'utf8').replace(/^\uFEFF/, '')); } catch { continue; }
         if (Object.keys((h && h.cuentas) || {}).some(k2 => mismaCuenta(k2, id))) { v = true; break; }
       }
     } catch {}
@@ -225,7 +225,7 @@ export function iniciosConocidos(dir, state, now = Date.now()) {
 
 export function tradesHistorial(dir, session, id) {
   let h;
-  try { h = JSON.parse(fs.readFileSync(path.join(dir, 'historial', `${session}.json`), 'utf8')); } catch { return null; }
+  try { h = JSON.parse(fs.readFileSync(path.join(dir, 'historial', `${session}.json`), 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
   const cuentas = (h && h.cuentas) || {};
   const keys = Object.keys(cuentas).filter(k => mismaCuenta(k, id));
   if (!keys.length) return [];

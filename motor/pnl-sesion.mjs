@@ -17,7 +17,9 @@ export function roundTrips(ex) {
         const g = Math.round(cash * pv * 100) / 100;
         const entradaProm = entQty ? entNot / entQty : null, salidaProm = salQty ? salNot / salQty : null;
         const puntos = entradaProm != null && salidaProm != null ? Math.round((first > 0 ? salidaProm - entradaProm : entradaProm - salidaProm) * 100) / 100 : null;
-        out.push({ abierta: new Date(t0).toISOString(), at: new Date(x.time).toISOString(), direccion: first > 0 ? 'COMPRA' : 'VENTA', tamano: `${q} ${String(sym).replace(/^.*:/, '').replace(/Z?\d{4}$|[FGHJKMNQUVXZ]\d$/, '')}`, entrada: entry, salida: x.price, entradaProm, salidaProm, puntos, pnl: commOk ? Math.round((g - comm) * 100) / 100 : g, pnlBruto: g, neto: commOk, fuente: 'broker' });
+        const fila = { abierta: new Date(t0).toISOString(), at: new Date(x.time).toISOString(), direccion: first > 0 ? 'COMPRA' : 'VENTA', tamano: `${q} ${String(sym).replace(/^.*:/, '').replace(/Z?\d{4}$|[FGHJKMNQUVXZ]\d$/, '')}`, entrada: entry, salida: x.price, entradaProm, salidaProm, puntos, pnl: commOk ? Math.round((g - comm) * 100) / 100 : g, pnlBruto: g, neto: commOk, fuente: 'broker' };
+        if (commOk) fila.comision = Math.round(comm * 100) / 100;
+        out.push(fila);
       }
     } }
   return out;

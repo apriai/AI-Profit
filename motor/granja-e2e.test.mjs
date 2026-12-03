@@ -28,10 +28,15 @@ const nodo = [
   'sesion-saldo.test.mjs',
   'cuenta-nueva-hoy.test.mjs',
   'listo-hoy.test.mjs',
+  'trades-dia.test.mjs',
+  'eventos-ventana.test.mjs',
+  '../instalador/preparar.test.mjs',
 ];
 const clic = [
   'estrategia-selector.test.mjs',
   'historial-lista.test.mjs',
+  'historial-real.test.mjs',
+  'historial-cuentas.test.mjs',
   'agregar-clic.test.mjs',
   'numeros-granja.test.mjs',
 ];
