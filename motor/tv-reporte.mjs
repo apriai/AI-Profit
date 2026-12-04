@@ -9,6 +9,7 @@
 // Frase de mantenimiento: «reporte trades en TradingView» = este archivo.
 import fs from 'node:fs';
 import path from 'node:path';
+import { leerCola, medianocheNY } from './eventos-ventana.mjs';
 
 export const MODULO = 'tv-reporte';
 export const TITULO = 'Reporte de trades en TradingView';
@@ -75,10 +76,12 @@ const ladoDe = s => {
   return n === 1 || n === -1 ? n : null;
 };
 
+const fmtHoraET = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+const fmtDiaNY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
 export function horaET(ms) {
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-  }).formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+  const p = Object.fromEntries(fmtHoraET.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
   return `${p.hour}:${p.minute}:${p.second}`;
 }
 export function textoDuracion(entryMs, exitMs) {
@@ -100,7 +103,7 @@ export function colorPnl(n) { return n >= 0 ? '#26a69a' : '#ef5350'; }
 export function diaCalendarioNY(ms = Date.now()) {
   const t = Number(ms);
   if (!Number.isFinite(t)) return null;
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t));
+  return fmtDiaNY.format(new Date(t));
 }
 export function cierresDelDia(trips, ahora = Date.now()) {
   const dia = diaCalendarioNY(ahora);
@@ -897,9 +900,20 @@ async function cdpEval(port, expr) {
 export function leerFinTrades(dir) {
   if (!dir) return [];
   try {
-    return fs.readFileSync(path.join(dir, 'colchon-eventos.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => {
-      try { return JSON.parse(l); } catch { return null; }
-    }).filter(x => x && x.type === 'fin_trade');
+    const file = path.join(dir, 'colchon-eventos.jsonl');
+    const dia = diaCalendarioNY();
+    const cero = dia ? medianocheNY(dia) : null;
+    // El día del dibujo es el calendario de Nueva York, no la sesión 18:00–16:00.
+    // Se incluye el margen con el que se cruza un cierre (y un segundo de holgura).
+    const desde = cero == null ? Number.NEGATIVE_INFINITY : cero - VENTANA_CIERRE_MS - 1000;
+    const rows = leerCola(file, desde, undefined, { conservarSinAt: true });
+    return rows.filter(x => {
+      if (!x || x.type !== 'fin_trade') return false;
+      if (!x.at) return true;
+      const t = Date.parse(x.at);
+      if (!Number.isFinite(t)) return true;
+      return t >= desde;
+    });
   } catch { return []; }
 }
 
