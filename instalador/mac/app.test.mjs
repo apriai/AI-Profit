@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   BUNDLE_ID, NODE_SHA, NODE_VERSION,
-  miembroNodo, nodoDeArq, nombreNodo, plist, plistComponentes, rutaNodo, urlNodo, xmlDistribucion,
+  fusionarTextosPlist, miembroNodo, nodoDeArq, nombreNodo, plist, plistComponentes, rutaNodo, urlNodo, xmlDistribucion,
 } from './app.mjs';
 
 assert.equal(nodoDeArq('arm64'), 'arm64');
@@ -93,9 +93,41 @@ assert.match(lanzador, /display dialog/);
 assert.doesNotMatch(lanzador, /open -a Terminal|tell application "Terminal"/);
 assert.doesNotMatch(lanzador, /powershell|taskkill|cmd\.exe/i);
 assert.doesNotMatch(lanzador, /NO VEO EL STOP/);
-execFileSync('bash', ['-n', fileURLToPath(new URL('./lanzador.sh', import.meta.url))], { stdio: 'pipe' });
-execFileSync('bash', ['-n', fileURLToPath(new URL('./probar.sh', import.meta.url))], { stdio: 'pipe' });
-execFileSync('bash', ['-n', fileURLToPath(new URL('./postinstall', import.meta.url))], { stdio: 'pipe' });
+assert.match(lanzador, /PUERTO="\$\{AI_PROFIT_PUERTO:-8787\}"/);
+assert.match(lanzador, /lsof -nP -iTCP:"\$PUERTO" -sTCP:LISTEN -t/);
+assert.match(lanzador, /tradinglink\.pid/);
+assert.match(lanzador, /tradinglink\.mjs/);
+assert.match(lanzador, /Profito\.app/);
+assert.match(lanzador, /trap apagar_servidor TERM INT HUP/);
+assert.match(lanzador, /se cierra Profito: se apaga el servidor local/);
+assert.match(lanzador, /KILL/);
+const lineaAviso = lanzador.split('\n').find((l) => l.includes('Otro programa está usando la conexión de la granja'));
+assert.ok(lineaAviso, 'falta el aviso de otro programa');
+assert.doesNotMatch(lineaAviso, /puerto/i);
+assert.doesNotMatch(lineaAviso, /[0-9]/);
+assert.match(lineaAviso, /Ciérralo o reinicia el Mac y abre Profito otra vez/);
+const salir = fs.readFileSync(new URL('./salir.applescript', import.meta.url), 'utf8');
+assert.match(salir, /on quit/);
+assert.match(salir, /continue quit/);
+assert.match(salir, /arrancar\.sh/);
+assert.match(salir, /cerrar-lanzador\.sh/);
+assert.doesNotMatch(salir, /^\s*property /m);
+const quitPlist = fusionarTextosPlist(texto, {
+  NSCameraUsageDescription: 'Cámara & más <no>',
+  CFBundleExecutable: 'applet',
+  OSAAppletShowStartupScreen: true,
+  NSSupportsSuddenTermination: true,
+});
+assert.match(quitPlist, /<key>LSMultipleInstancesProhibited<\/key>\s*<true\/>/);
+assert.match(quitPlist, /<key>OSAAppletShowStartupScreen<\/key>\s*<false\/>/);
+assert.equal(quitPlist.split('OSAAppletShowStartupScreen').length - 1, 1);
+assert.match(quitPlist, /<key>CFBundleExecutable<\/key>\s*<string>Profito<\/string>/);
+assert.match(quitPlist, /Cámara &amp; más &lt;no&gt;/);
+assert.doesNotMatch(quitPlist, /<string>applet<\/string>/);
+assert.doesNotMatch(quitPlist, /NSSupportsSuddenTermination/);
+for (const guion of ['lanzador.sh', 'probar.sh', 'postinstall', 'arrancar.sh', 'cerrar-lanzador.sh', 'conexion.test.sh']) {
+  execFileSync('bash', ['-n', fileURLToPath(new URL(`./${guion}`, import.meta.url))], { stdio: 'pipe' });
+}
 
 const construir = fs.readFileSync(new URL('./construir.mjs', import.meta.url), 'utf8');
 assert.match(construir, /Profito-Mac\.pkg/);
@@ -108,5 +140,10 @@ assert.doesNotMatch(construir, /hdiutil/);
 assert.doesNotMatch(construir, /Profito-Mac\.dmg/);
 assert.match(construir, /abrir-granja-icon\.icns/);
 assert.doesNotMatch(construir, /accounts\.json/);
+assert.match(construir, /osacompile/);
+assert.match(construir, /salir\.applescript/);
+assert.match(construir, /salir\.m/);
+assert.match(construir, /codesign/);
+assert.match(construir, /fusionarTextosPlist/);
 
 console.log('app mac ok');
