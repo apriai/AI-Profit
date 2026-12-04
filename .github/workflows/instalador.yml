@@ -208,11 +208,24 @@ jobs:
           if ($marcarLatest) {
             gh release edit $tag --latest
             if ($LASTEXITCODE -ne 0) { throw "gh release edit $tag --latest salio $LASTEXITCODE" }
-            $api = (gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name).Trim()
-            if ($api -ne $tag) { throw "La API releases/latest devolvio '$api', no $tag" }
-            $hdr = curl.exe -sI "https://github.com/${{ github.repository }}/releases/latest"
-            Write-Output $hdr
-            if ($hdr -notmatch [regex]::Escape("/releases/tag/$tag")) { throw "https://github.com/${{ github.repository }}/releases/latest no redirige a $tag" }
+            # GitHub a veces tarda en propagar /releases/latest (CDN). curl.exe
+            # además devuelve un renglón por elemento: -notmatch sobre ese
+            # arreglo es verdadero aunque Location ya apunte a la etiqueta.
+            $okLatest = $false
+            $detalle = ""
+            for ($intento = 1; $intento -le 12; $intento++) {
+              $api = (gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name).Trim()
+              $hdr = @(curl.exe -sI "https://github.com/${{ github.repository }}/releases/latest")
+              $texto = $hdr -join "`n"
+              Write-Output $texto
+              $apiOk = $api -eq $tag
+              $redirOk = $texto -match [regex]::Escape("/releases/tag/$tag")
+              if ($apiOk -and $redirOk) { $okLatest = $true; break }
+              $detalle = "intento $intento api='$api' redirige=$redirOk"
+              Write-Output "releases/latest todavia no confirma $tag ($detalle). Se reintenta."
+              Start-Sleep -Seconds 5
+            }
+            if (-not $okLatest) { throw "https://github.com/${{ github.repository }}/releases/latest no redirige a $tag ($detalle)" }
             Write-Output "LATEST $tag"
           }
           Write-Output "PUBLICADO https://github.com/apriai/AI-Profit/releases/download/$tag/Profito-Setup.exe"
