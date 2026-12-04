@@ -7,6 +7,7 @@ import { tipoDe } from './granja-flores.mjs';
 // CLI:      node colchon.mjs [--paper] [--short] [--mnq]   |   node colchon.mjs --selftest
 import { execFile } from 'node:child_process'; import path from 'node:path'; import fs from 'node:fs';
 import { dataDir, TV_CLI, TV_PKG } from './rutas.mjs';
+import { leerEventosDesde, inicioDiaFarm } from './eventos-ventana.mjs';
 const DIR = dataDir();
 export const CFG = { SL_USD: 600, TP_USD: 1600, NET_USD: 100, SLIP_TICKS: 1, TRIGGER_EXTRA_USD: 15, POLL_MS: 500 };
 export const SIZES = { NQ: 2, MNQ: 20 }; const PT_USD = { NQ: 20, MNQ: 2 }; export const TICK = 0.25;
@@ -648,15 +649,21 @@ export async function defaultDriver() { const c = await cdpEvaluator(); return a
 // ---- Fuente de P&L (colchon-fuente.json): "mas-rapido" | "broker" | "grafica" ----
 export function fuenteCfg(file = path.join(DIR, 'colchon-fuente.json'), over = null) { let j = {}; try { j = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {} j = { ...j, ...(over || {}) };
   return { modo: ['mas-rapido', 'broker', 'grafica'].includes(j.modo) ? j.modo : 'mas-rapido', frescoMs: Number(j.frescoMs) > 0 ? Number(j.frescoMs) : 2000, pollMs: Number(j.pollMs) > 0 ? Number(j.pollMs) : 50 }; }
-export const etDay = (t = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t));
+const fmtEtDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
+const fmtDiaFarm = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hour12: false });
+const fmtFuera = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false });
+const fmtHora12 = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', second: 'numeric' });
+const fmtHoraResumen = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+const fmtFechaHora = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour12: false, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
+export const etDay = (t = Date.now()) => fmtEtDay.format(new Date(t));
 // DIA DEL FARM: una sesión va de las 18:00 a las 16:00 del día siguiente, hora de Nueva York.
 // Se etiqueta con la fecha del día en que termina (las 16:00). De las 16:00 a las 18:00 no hay sesión:
 // ese trade pasa a la sesión siguiente (la que empieza a las 18:00 y termina a las 16:00 del otro día).
 // Sábado y domingo no se juntan con el lunes: cada uno lleva la fecha de sus 16:00. El horario de verano lo resuelve America/New_York.
-export const diaFarm = (t = Date.now()) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hour12: false }).formatToParts(new Date(t)).map(x => [x.type, x.value])); const d = new Date(Date.UTC(+p.year, +p.month - 1, +p.day)); if ((+p.hour % 24) >= 16) d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
+export const diaFarm = (t = Date.now()) => { const p = Object.fromEntries(fmtDiaFarm.formatToParts(new Date(t)).map(x => [x.type, x.value])); const d = new Date(Date.UTC(+p.year, +p.month - 1, +p.day)); if ((+p.hour % 24) >= 16) d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
 // Fuera de sesión: de las 16:00 inclusive a las 18:00 exclusive, hora de Nueva York.
 // Ese hueco es el cierre de la sesión que acaba de terminar. El pico del max loss solo sube con un saldo de aquí, no con un saldo intradía.
-export function fueraDeSesion(t = Date.now()) { const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(t)).map(x => [x.type, x.value])); const m = (+p.hour % 24) * 60 + +p.minute; return m >= 16 * 60 && m < 18 * 60; }
+export function fueraDeSesion(t = Date.now()) { const p = Object.fromEntries(fmtFuera.formatToParts(new Date(t)).map(x => [x.type, x.value])); const m = (+p.hour % 24) * 60 + +p.minute; return m >= 16 * 60 && m < 18 * 60; }
 // El P&L exacto llega después del resumen aproximado. Sustituye ese cierre, no añade otro.
 export function conPnlExacto(eventos) {
   const aj = new Map();
@@ -668,10 +675,16 @@ export function conPnlExacto(eventos) {
     return { ...x, pnlFinalUSD: u.pnlFinalUSD ?? x.pnlFinalUSD, pnlFinalAprox: !!u.pnlFinalAprox, motivo: u.motivo || x.motivo };
   });
 }
-// Informe del día (Markdown) desde colchon-eventos.jsonl
+// Informe del día (Markdown) desde colchon-eventos.jsonl. Solo la sesión de ese día:
+// el archivo crece para siempre y leerlo entero bloqueaba el cierre.
 export function buildReport(dir = DIR, day = diaFarm()) {
-  let L = []; try { L = conPnlExacto(fs.readFileSync(path.join(dir, 'colchon-eventos.jsonl'), 'utf8').split('\n').filter(Boolean).map(x => { try { return JSON.parse(x); } catch { return null; } }).filter(x => x && x.at && diaFarm(Date.parse(x.at)) === day)); } catch {}
-  const by = t => L.filter(x => x.type === t), etT = a => new Date(a).toLocaleTimeString('en-US', { timeZone: 'America/New_York' }) + ' ET', o = [`# Informe colchón · ${day}`, ''];
+  let L = [];
+  try {
+    const file = path.join(dir, 'colchon-eventos.jsonl');
+    const desde = inicioDiaFarm(day);
+    L = conPnlExacto(leerEventosDesde(file, desde).filter(x => x && x.at && diaFarm(Date.parse(x.at)) === day));
+  } catch {}
+  const by = t => L.filter(x => x.type === t), etT = a => fmtHora12.format(new Date(a)) + ' ET', o = [`# Informe colchón · ${day}`, ''];
   const fins = by('fin_trade'); o.push(`## Trades (${fins.length})`); for (const f of fins) o.push(`- ${etT(f.at)} · ${f.modo || '?'} · ${f.cuenta || '?'} · ${f.estrategia || '?'} · ${f.direccion} ${f.tamano} · ${f.motivo} · P&L ${f.pnlFinalUSD ?? '?'}${f.alerta ? ' · ⚠ ' + f.alerta : ''}`);
   o.push('', '## Ajuste SL/TP al precio real de fill'); { const aj = by('ajuste_brackets'); if (!aj.length) o.push('- sin ajustes'); for (const x of aj) o.push(`- ${etT(x.at)} ref ${x.ref} · fill ${x.fill} · ${x.nada ? 'sin cambio (fill = referencia)' : `SL ${x.slAntes}→${x.slNuevo} ${x.sl && x.sl.ok ? 'OK' : 'FALLÓ'} · TP ${x.tpAntes}→${x.tpNuevo} ${x.tp && x.tp.ok ? 'OK' : 'FALLÓ'} · ${x.seg ?? '?'} s`}`); }
   o.push('', '## Movimientos del stop'); for (const m of by('mover_stop')) o.push(`- ${etT(m.at)} paso ${m.paso} → ${m.precio}: ${m.ok ? 'OK' : 'FALLÓ'} · intentos: ${(m.intentos || []).map(i => `${i.metodo} ${i.ms ?? '?'} ms ${i.ok ? 'ok' : 'falló'}`).join(', ') || '—'}`);
@@ -682,6 +695,34 @@ export function buildReport(dir = DIR, day = diaFarm()) {
   for (const x of by('ticks_fin')) o.push(`- ticks: ${JSON.stringify(x.ticks || {})}`);
   const an = by('anomalia'); if (an.length) { o.push('', '## Anomalías'); for (const x of an.slice(-20)) o.push(`- ${etT(x.at)} ${x.kind} ${x.fuente || ''} ${x.valor ?? x.error ?? ''}`); }
   return o.join('\n') + '\n';
+}
+function maxPuntos(W, t1, tam) { const m = /(\d+)\s*(MNQ|NQ)/i.exec(String(tam || '')); if (!m) return null; const pv = (/^MNQ$/i.test(m[2]) ? 2 : 20) * +m[1]; const v = W.filter(x => x.type === 'lectura' && Date.parse(x.at) <= t1 + 1e3).map(x => x.brokerPl ?? x.chartPl).filter(x => typeof x === 'number' && isFinite(x)); if (!v.length) return null; const q = u => Math.round(u / pv / .25) * .25; return { neg: q(Math.min(0, ...v)), pos: q(Math.max(0, ...v)), n: v.length, fuente: 'lecturas del broker (1/s)' }; }
+// Arma el detalle de un trade a partir de una lista ya leída. La lista puede ser el archivo
+// entero o la cola del cierre: si trae los mismos eventos, el resultado es el mismo.
+export function detalleDeLista(L, at, maskId = s => s) {
+  const T = Date.parse(at); if (!isFinite(T)) return { ok: false, err: 'Falta la hora del trade' };
+  const ms = x => Date.parse(x), cierre = f => ms(f.cerradaEn || f.fin || f.at);
+  let f = null, best = 120e3; for (const x of L) { if (x.type !== 'fin_trade') continue; const d = Math.abs(cierre(x) - T); if (d < best) { best = d; f = x; } }
+  if (!f) return { ok: false, err: 'No hay registro detallado de este trade (por ejemplo, un trade manual).' };
+  const t0 = ms(f.abiertaEn) || (cierre(f) - (f.duracionSeg || 0) * 1e3), t1 = cierre(f), W = L.filter(x => ms(x.at) >= t0 - 5e3 && ms(x.at) <= t1 + 20e3);
+  const intento = m => ((m.intentos || []).find(i => i.ok) || (m.intentos || [])[0] || {});
+  const movs = W.filter(x => x.type === 'mover_stop' && ms(x.at) <= t1 + 1e3).map(m => ({ at: m.at, paso: m.paso, precio: m.precio, ok: !!m.ok, verificado: m.verificado ?? null, via: m.via || null, ms: intento(m).ms ?? null, enSeg: Math.round((ms(m.at) - t0) / 100) / 10 }));
+  const disparos = W.filter(x => x.type === 'disparo' && ms(x.at) <= t1).map(d => ({ at: d.at, paso: d.paso, pnl: d.pnl, disparoUSD: d.disparoUSD, precio: d.precio, slAntes: d.slAntes }));
+  const lec = W.filter(x => x.type === 'lectura' && x.brokerPl != null && x.chartPl != null && ms(x.at) <= t1), dif = lec.map(x => Math.abs(x.brokerPl - x.chartPl));
+  const aj = f.ajusteFill ? { ref: f.ajusteFill.ref, fill: f.ajusteFill.fill, slAntes: f.ajusteFill.slAntes, slNuevo: f.ajusteFill.slNuevo, tpAntes: f.ajusteFill.tpAntes, tpNuevo: f.ajusteFill.tpNuevo, seg: f.ajusteFill.seg ?? null, ok: f.ajusteFill.ok !== false, nada: !!f.ajusteFill.nada } : null;
+  const lt = f.latencia || {};
+  const mask = typeof maskId === 'function' ? maskId : (s => s);
+  const fin = { direccion: f.direccion, tamano: f.tamano, motivo: f.motivo, estrategia: f.estrategia, estrategiaId: f.estrategiaId, modo: f.modo, cuenta: mask(f.cuenta), abiertaEn: f.abiertaEn, cerradaEn: f.cerradaEn || f.fin, abiertaET: f.abiertaET, cerradaET: f.cerradaET, duracionSeg: f.duracionSeg ?? null, colchonTrasSeg: f.colchonTrasSeg ?? null, entrada: f.entrada ?? null, pnlFinalUSD: f.pnlFinalUSD ?? null, pnlFinalAprox: !!f.pnlFinalAprox, colchonMovido: !!f.colchonMovido, slColchon: f.slColchon ?? null, colchonUSD: f.colchonUSD ?? null, pasos: f.pasos || [], pasosTotal: f.pasosTotal ?? null, ajusteFill: aj, latencia: { metodo: lt.metodo || null, via: lt.via || null, modificarMs: lt.modificarMs ?? null, confirmarMs: lt.confirmarMs ?? null, totalMs: lt.totalDesdeLecturaMs ?? null }, fuenteLider: f.fuenteLider || null, fuenteModo: f.fuenteModo || null };
+  return { ok: true, fin, movs, disparos, puntos: maxPuntos(W, t1, f.tamano), lecturas: { n: lec.length, difMedia: dif.length ? Math.round(dif.reduce((a, b) => a + b, 0) / dif.length * 100) / 100 : null, difMax: dif.length ? Math.round(Math.max(...dif) * 100) / 100 : null } };
+}
+// Filas del historial de la granja, en el orden del archivo (el servidor las invierte).
+export function filasDeCierres(L, dia, hayInforme, maskId) {
+  const mask = typeof maskId === 'function' ? maskId : (t => String(t ?? ''));
+  const out = []; let movs = [];
+  for (const x of L) { if (x.type === 'mover_stop' && x.ok) movs.push(x); if (x.type !== 'fin_trade') continue;
+    const sid = x.estrategiaId || ''; const cand = [sid && `${sid}-${dia}.md`, `${dia}.md`].filter(Boolean).filter(f => hayInforme(f));
+    out.push({ at: x.fin || x.at, direccion: x.direccion, tamano: x.tamano, entrada: x.entrada ?? null, salida: x.salida ?? null, pnl: x.pnlFinalUSD ?? null, pnlBruto: x.pnlBruto ?? null, aprox: !!x.pnlFinalAprox, motivo: x.motivo, estrategia: x.estrategia, modo: x.modo, cuenta: mask(x.cuenta), stopMovido: !!(x.colchonMovido || movs.length), informe: cand[0] || null }); movs = []; }
+  return out;
 }
 
 // ---- Controlador (usado por el servidor) ----
@@ -694,8 +735,30 @@ export function createColchon(driverOrFactory = defaultDriver, opts = {}) {
   let stopReq = false, loopP = null, trade = null, cuandoListo = Promise.resolve(), soltarListo = () => {};
   const evFile = path.join(path.dirname(logFile), 'colchon-eventos.jsonl'); const ev = (type, d = {}) => { try { fs.appendFileSync(evFile, JSON.stringify({ at: new Date().toISOString(), type, ...d }) + '\n'); } catch {} };
   const allow = () => loadAllow(opts.realAllowFile ?? path.join(DIR, 'real-allowlist.json'));
-  const log = (...a) => { const s = `${new Date().toLocaleTimeString('en-US', { timeZone: 'America/New_York' })} ET ${a.join(' ')}`; S.log.push(s); S.log = S.log.slice(-40); try { fs.appendFileSync(logFile, s + '\n'); } catch {} };
-  const horaET = () => new Date().toLocaleString('en-US', { timeZone: 'America/New_York', hour12: false }) + ' ET';
+  const log = (...a) => { const s = `${fmtHora12.format(new Date())} ET ${a.join(' ')}`; S.log.push(s); S.log = S.log.slice(-40); try { fs.appendFileSync(logFile, s + '\n'); } catch {} };
+  const horaET = () => fmtFechaHora.format(new Date()) + ' ET';
+  // El resumen y el P&L ya quedaron escritos. El informe se arma en el turno siguiente,
+  // para que el sondeo de la página no espere a leer el registro. Si el resumen y el
+  // P&L exacto caen en el mismo turno, se escribe una sola vez.
+  let informePend = null;
+  function programarInforme() {
+    const dd = path.dirname(logFile);
+    const day = diaFarm();
+    if (informePend) clearImmediate(informePend);
+    informePend = setImmediate(() => {
+      informePend = null;
+      try {
+        const rd = path.join(dd, 'reportes');
+        fs.mkdirSync(rd, { recursive: true });
+        const dest = path.join(rd, day + '.md');
+        const md = buildReport(dd, day);
+        let prev = null;
+        try { prev = fs.readFileSync(dest, 'utf8'); } catch { prev = null; }
+        if (prev === md) return;
+        fs.writeFileSync(dest, md);
+      } catch {}
+    });
+  }
   function anotarRechazo(cuenta, motivo, paso) {
     const reg = { hora: horaET(), cuenta: cuenta == null ? '' : String(cuenta), motivo: String(motivo || 'sin motivo') };
     S.ultimoRechazo = reg;
@@ -913,7 +976,7 @@ export function createColchon(driverOrFactory = defaultDriver, opts = {}) {
   }
   let last = null;
   const sg = ms => ms == null ? '?' : (ms < 1000 ? (ms / 1000).toFixed(2) : (ms / 1000).toFixed(1)) + ' s';
-  const etT = t => t == null ? null : new Date(t).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', second: '2-digit' }) + ' ET';
+  const etT = t => t == null ? null : fmtHoraResumen.format(new Date(t)) + ' ET';
   const seg = (a, b) => a == null || b == null ? null : Math.round((b - a) / 100) / 10;
   function tiempos() { if (S.openAt != null && S.closeAt == null && S.state !== 'running') S.closeAt = Date.now();
     return { abiertaEn: S.openAt ? new Date(S.openAt).toISOString() : null, cerradaEn: S.closeAt ? new Date(S.closeAt).toISOString() : null, abiertaET: etT(S.openAt), cerradaET: etT(S.closeAt),
@@ -972,7 +1035,7 @@ export function createColchon(driverOrFactory = defaultDriver, opts = {}) {
     last = { fin: new Date().toISOString(), cuenta: S.account && S.account.name, modo: S.mode, direccion: S.side === 'long' ? 'COMPRA' : 'VENTA', tamano: `${qtyRes} ${S.symbol}`, motivo: { tp: 'Take profit', sl: 'Stop loss', stop: 'Detenido manualmente', flat: 'Posición cerrada', error: 'Error' }[S.reason] || S.reason || '—',
       ajusteFill: S.ajuste || null, estrategia: S.strategy ? S.strategy.name : null, estrategiaId: S.strategy ? S.strategy.id : null, ...tiempos(), entrada: entradaRes, pnlFinalUSD: pnlFinal, pnlFinalAprox: usaBroker ? false : (forzarAprox ? true : !(S.reason === 'tp' || S.reason === 'sl')), colchonMovido: S.locked, slColchon: S.lockPrice, pasos: (S.pasos || []).map(p => ({ paso: p.paso, disparoUSD: p.disparoUSD, protegeUSD: p.protegeUSD, precio: p.precio, enSeg: p.enSeg, confirmado: p.confirmado, saltados: p.saltados, latenciaSeg: p.latencia ? Math.round(p.latencia.totalDesdeLecturaMs / 10) / 100 : null })), probabilidadNecesaria: qtyRes ? breakEvenFor(S.symbol, qtyRes, SP) : null, pasosTotal: S.steps ? S.steps.length : null, colchonUSD: qtyRes ? ((S.pasos && S.pasos.length) ? S.pasos[S.pasos.length - 1].protegeUSD : (SP.STEPS ? null : lockUsdFor(S.symbol, qtyRes, SP))) : null, disparoUSD: qtyRes && !SP.STEPS ? triggerUsdFor(S.symbol, qtyRes, SP) : null, latencia: S.latency || null, fuenteModo: S.fuenteModo || null, fuenteLider: S.fuenteLider || null, fuentes: S.fuentesStats || null, alerta: S.alerta || null, inicio: S.startedAt, error: S.error };
     S.summary = last; try { fs.writeFileSync(path.join(path.dirname(logFile), 'colchon-resumen.json'), JSON.stringify(last, null, 2)); } catch {}
-    ev('fin_trade', last); try { const dd = path.dirname(logFile), rd = path.join(dd, 'reportes'); fs.mkdirSync(rd, { recursive: true }); fs.writeFileSync(path.join(rd, diaFarm() + '.md'), buildReport(dd, diaFarm())); } catch {}
+    ev('fin_trade', last); programarInforme();
     log(`DURACIÓN ${last.duracionSeg == null ? '?' : sg(last.duracionSeg * 1000)} (${last.abiertaET ?? '?'} → ${last.cerradaET ?? '?'}, ±${sg(poll)})${last.colchonTrasSeg != null ? ` · colchón a los ${sg(last.colchonTrasSeg * 1000)}` : ''}`);
     if (last.pasos.length) log('PASOS ' + last.pasos.map(p => `#${p.paso} +$${p.protegeUSD} a los ${p.enSeg ?? '?'} s`).join(' · '));
     log('RESUMEN', JSON.stringify(last));
@@ -999,7 +1062,7 @@ export function createColchon(driverOrFactory = defaultDriver, opts = {}) {
     S.summary = last;
     try { fs.writeFileSync(path.join(path.dirname(logFile), 'colchon-resumen.json'), JSON.stringify(last, null, 2)); } catch {}
     ev('fin_trade_pnl', { fin, inicio: last.inicio, pnlFinalUSD: last.pnlFinalUSD, pnlFinalAprox: false, motivo: last.motivo, direccion: last.direccion, tamano: last.tamano });
-    try { const dd = path.dirname(logFile), rd = path.join(dd, 'reportes'); fs.mkdirSync(rd, { recursive: true }); fs.writeFileSync(path.join(rd, diaFarm() + '.md'), buildReport(dd, diaFarm())); } catch {}
+    programarInforme();
     log('P&L exacto ' + last.pnlFinalUSD + ' · mismo cierre');
   }
   return {

@@ -10,6 +10,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.22] — 2026-12-04
+### Arreglado
+- **El resumen y la celebración salen al cerrar, sin esperar el informe.** El P&L exacto se publica en el mismo cierre, antes de armar el Markdown del día. El informe se escribe después y solo lee la sesión, no el registro entero. El detalle de un trade y el dibujo en TradingView tampoco recorren el archivo completo cuando el cierre está en la cola. El texto del informe, el P&L, los puntos, la estrategia y el historial no cambian.
+
 ## [0.13.21] — 2026-12-04
 ### Arreglado
 - **En Mac, Profito ya no se queda colgado al abrir ni al apagar.** Si al abrir la granja no responde y quien la tiene es un Profito viejo, lo cierra y abre de nuevo. Si es otro programa, avisa y no lo toca. Al salir, al apagar el Mac o al cerrar la sesión, Profito se cierra y apaga su servidor.

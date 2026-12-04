@@ -6,9 +6,10 @@ import path from 'node:path';
 
 const ARCHIVO = 'sesion-saldo.json';
 const r2 = x => Math.round(x * 100) / 100;
+const fmtDiaSesion = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hour12: false });
 
 export function diaSesion(t = Date.now()) {
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hour12: false }).formatToParts(new Date(t)).map(x => [x.type, x.value]));
+  const p = Object.fromEntries(fmtDiaSesion.formatToParts(new Date(t)).map(x => [x.type, x.value]));
   const d = new Date(Date.UTC(+p.year, +p.month - 1, +p.day));
   if ((+p.hour % 24) >= 16) d.setUTCDate(d.getUTCDate() + 1);
   return d.toISOString().slice(0, 10);

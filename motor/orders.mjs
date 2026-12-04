@@ -17,7 +17,8 @@ const typeOf = account => tipoDe(typeof account === 'string' ? { id: account, na
 let botEnabled = false;                               // bot APAGADO por defecto
 const pending = new Map(); const log = []; const tradesToday = new Map();
 export const bot = { get: () => botEnabled, set: v => { botEnabled = !!v; return botEnabled; } };
-function etNow(ms = Date.now()) { const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false, weekday: 'short' }).formatToParts(new Date(ms)).map(x => [x.type, x.value])); return { mins: (+p.hour % 24) * 60 + +p.minute, wd: p.weekday, day: diaFarm(ms) }; }
+const fmtEtNow = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false, weekday: 'short' });
+function etNow(ms = Date.now()) { const p = Object.fromEntries(fmtEtNow.formatToParts(new Date(ms)).map(x => [x.type, x.value])); return { mins: (+p.hour % 24) * 60 + +p.minute, wd: p.weekday, day: diaFarm(ms) }; }
 // TODO noticias: devolver lista de horas (minutos ET del dia) de noticias carpeta roja (ForexFactory u otra fuente).
 // Mientras no haya fuente, devuelve [] y NO bloquea: revisa el calendario a mano.
 export let redFolderNewsToday = () => [];
