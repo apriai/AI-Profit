@@ -69,6 +69,51 @@ export function plist({ version }) {
 `;
 }
 
+export function xmlEscape(s) {
+  return String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+}
+
+// La cara (applet o Cocoa) tiene que recibir quit al apagar el Mac.
+// Estas claves no cambian el icono ni el nombre.
+const CLAVES_QUIT = [
+  ['CFBundleSignature', 'aplt'],
+  ['LSMultipleInstancesProhibited', true],
+  ['LSRequiresCarbon', true],
+  ['OSAAppletShowStartupScreen', false],
+];
+
+function lineaPlist(clave, valor) {
+  if (typeof valor === 'boolean') {
+    return `  <key>${clave}</key>\n  ${valor ? '<true/>' : '<false/>'}`;
+  }
+  if (typeof valor === 'string') {
+    return `  <key>${clave}</key>\n  <string>${xmlEscape(valor)}</string>`;
+  }
+  return '';
+}
+
+const NO_COPIAR = new Set([
+  'NSSupportsSuddenTermination',
+  'NSSupportsAutomaticTermination',
+]);
+
+export function fusionarTextosPlist(xml, extras) {
+  const out = String(xml);
+  const lineas = [];
+  const ya = new Set();
+  const poner = (clave, valor) => {
+    if (ya.has(clave) || NO_COPIAR.has(clave)) return;
+    ya.add(clave);
+    if (out.includes(`<key>${clave}</key>`)) return;
+    const linea = lineaPlist(clave, valor);
+    if (linea) lineas.push(linea);
+  };
+  for (const [clave, valor] of CLAVES_QUIT) poner(clave, valor);
+  for (const [clave, valor] of Object.entries(extras || {})) poner(clave, valor);
+  if (!lineas.length) return out;
+  return out.replace('</dict>', `${lineas.join('\n')}\n</dict>`);
+}
+
 export const PAQUETE = 'Profito-componente.pkg';
 
 // Sin esto, el instalador de Mac «encuentra» el Profito.app de la carpeta de

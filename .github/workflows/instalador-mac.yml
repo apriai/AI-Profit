@@ -32,6 +32,23 @@ permissions:
   contents: read
 
 jobs:
+  conexion:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: lsof
+        run: sudo apt-get update && sudo apt-get install -y lsof
+
+      - name: Lanzador y sintaxis
+        run: |
+          bash instalador/mac/conexion.test.sh
+          node instalador/mac/app.test.mjs
+
   pkg:
     runs-on: macos-latest
     steps:

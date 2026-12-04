@@ -40,7 +40,23 @@ bash -n "$base/Scripts/postinstall" || fallo "postinstall no es un script válid
 if grep -E -q '(^|[[:space:]])open([[:space:]]|$)' "$base/Scripts/postinstall"; then
   fallo "postinstall abriría la app como root"
 fi
-[[ -x "$base/Payload/Profito.app/Contents/MacOS/Profito" ]] || fallo "el lanzador del paquete no es ejecutable"
+cara_pkg="$base/Payload/Profito.app"
+[[ -x "$cara_pkg/Contents/MacOS/Profito" ]] || fallo "la cara del paquete no es ejecutable"
+[[ -f "$cara_pkg/Contents/Resources/lanzador.sh" ]] || fallo "falta lanzador.sh en el paquete"
+[[ -f "$cara_pkg/Contents/Resources/arrancar.sh" ]] || fallo "falta arrancar.sh en el paquete"
+[[ -f "$cara_pkg/Contents/Resources/cerrar-lanzador.sh" ]] || fallo "falta cerrar-lanzador.sh en el paquete"
+grep -q 'lsof -nP' "$cara_pkg/Contents/Resources/lanzador.sh" || fallo "el lanzador no mira quién tiene la conexión"
+grep -q 'Otro programa está usando la conexión de la granja' "$cara_pkg/Contents/Resources/lanzador.sh" || fallo "falta el aviso si otro programa usa la conexión"
+bash -n "$cara_pkg/Contents/Resources/lanzador.sh" || fallo "lanzador.sh no es un script válido"
+file "$cara_pkg/Contents/MacOS/Profito" | grep -q 'Mach-O' || fallo "la cara de Profito no es un programa"
+lipo -info "$cara_pkg/Contents/MacOS/Profito" | grep -q 'arm64' || fallo "la cara no tiene Apple Silicon"
+lipo -info "$cara_pkg/Contents/MacOS/Profito" | grep -q 'x86_64' || fallo "la cara no tiene Intel"
+if [[ -f "$cara_pkg/Contents/Resources/Scripts/main.scpt" ]]; then
+  osadecompile "$cara_pkg/Contents/Resources/Scripts/main.scpt" | grep -q 'continue quit' || fallo "el applet no continúa el quit"
+  grep -a -q 'APPLaplt' "$cara_pkg/Contents/PkgInfo" || fallo "el applet no tiene la firma aplt"
+else
+  otool -L "$cara_pkg/Contents/MacOS/Profito" | grep -q 'Cocoa' || fallo "la cara no es applet ni Cocoa"
+fi
 [[ -x "$base/Payload/Profito.app/Contents/Resources/node-arm64/bin/node" ]] || fallo "falta node arm64 en el paquete"
 [[ -x "$base/Payload/Profito.app/Contents/Resources/node-x64/bin/node" ]] || fallo "falta node x64 en el paquete"
 file "$base/Payload/Profito.app/Contents/Resources/node-arm64/bin/node" | grep -q 'arm64' || fallo "node-arm64 no es arm64"
@@ -84,15 +100,24 @@ else
   [[ "$got" == "x64" ]] || fallo "el node Intel instalado arrancó como $got"
 fi
 
-seco="$(AI_PROFIT_DRY_RUN=1 "$app/Contents/MacOS/Profito")" || fallo "el dry-run del Profito instalado salió mal"
+cara="$app/Contents/MacOS/Profito"
+file "$cara" | grep -q 'Mach-O' || fallo "el Profito instalado no es un programa"
+lipo -info "$cara" | grep -q 'arm64' || fallo "el Profito instalado no tiene Apple Silicon"
+lipo -info "$cara" | grep -q 'x86_64' || fallo "el Profito instalado no tiene Intel"
+codesign -v "$cara" || fallo "la firma de la cara no cuadra"
+if [[ -f "$app/Contents/Resources/Scripts/main.scpt" ]]; then
+  grep -a -q 'APPLaplt' "$app/Contents/PkgInfo" || fallo "el Profito instalado no tiene la firma aplt"
+fi
+seco="$(AI_PROFIT_DRY_RUN=1 "$app/Contents/Resources/lanzador.sh")" || fallo "el dry-run del lanzador instalado salió mal"
 echo "$seco"
 echo "$seco" | grep -q "^ARCH=$nativo$" || fallo "el dry-run no vio la arquitectura $nativo"
 echo "$seco" | grep -q "Library/Application Support/Profito" || fallo "el dry-run no nombró Application Support"
 echo "$seco" | grep -q "Granja-de-Cuentas-v2.html" || fallo "el dry-run no nombró la granja"
 echo "$seco" | grep -q '^PROFILE=.*/Library/Application Support/Profito/navegador$' || fallo "el dry-run no usa el perfil aparte de la ventana"
 echo "$seco" | grep -q '^APP_FLAG=--app=http://localhost:8787/Granja-de-Cuentas-v2.html$' || fallo "el dry-run no abre en modo app"
-grep -q -- '--user-data-dir=' "$app/Contents/MacOS/Profito" || fallo "el lanzador instalado no tiene perfil propio"
-grep -q 'Google Chrome.app/Contents/MacOS/Google Chrome' "$app/Contents/MacOS/Profito" || fallo "el lanzador instalado no busca el Chrome de Mac"
+grep -q -- '--user-data-dir=' "$app/Contents/Resources/lanzador.sh" || fallo "el lanzador instalado no tiene perfil propio"
+grep -q 'Google Chrome.app/Contents/MacOS/Google Chrome' "$app/Contents/Resources/lanzador.sh" || fallo "el lanzador instalado no busca el Chrome de Mac"
+grep -q 'se cierra Profito: se apaga el servidor local' "$app/Contents/Resources/lanzador.sh" || fallo "el cierre no apaga el servidor"
 
 if curl -fsS -o /dev/null --max-time 2 http://127.0.0.1:8787/ ; then
   fallo "el puerto 8787 ya está ocupado: no arranco otro servidor"
