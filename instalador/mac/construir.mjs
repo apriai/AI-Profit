@@ -128,10 +128,20 @@ function instalarLanzador(app) {
     escribirPlistCara(app, null);
     console.log('CARA cocoa universal');
   }
-  execFileSync('codesign', ['--force', '--sign', '-', exe], { stdio: 'inherit' });
   if (!esUniversal(exe)) {
     throw new Error('La cara de Profito no quedó universal (arm64 y x86_64).');
   }
+}
+
+// Se firma al final, cuando node ya está dentro. Firmar antes y luego
+// copiar node rompe el sello: codesign dice que falta un recurso.
+function firmarApp(app) {
+  if (process.platform !== 'darwin') return;
+  const resources = path.join(app, 'Contents', 'Resources');
+  for (const rel of ['node-arm64/bin/node', 'node-x64/bin/node']) {
+    execFileSync('codesign', ['--force', '--sign', '-', path.join(resources, rel)], { stdio: 'inherit' });
+  }
+  execFileSync('codesign', ['--force', '--sign', '-', '--identifier', BUNDLE_ID, app], { stdio: 'inherit' });
 }
 
 export function construir({
@@ -163,6 +173,7 @@ export function construir({
     const dir = arq === 'arm64' ? 'node-arm64' : 'node-x64';
     extraerNodo(tar, arq, path.join(resources, dir));
   }
+  firmarApp(app);
 
   const dist = path.join(rootDir, 'dist');
   fs.mkdirSync(dist, { recursive: true });
