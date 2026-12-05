@@ -9,6 +9,7 @@ on:
       - cursor/agregar-fill-y-historial-6767
       - cursor/quitar-evaluacion-rascacielos-6767
       - cursor/resumen-tv-dia-6767
+      - cursor/profito-descargas-privado-9f41
 
 permissions:
   contents: read

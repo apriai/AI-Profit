@@ -6,7 +6,7 @@ import os from 'node:os';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-export const API_ULTIMA = 'https://api.github.com/repos/apriai/AI-Profit/releases/latest';
+export const API_ULTIMA = 'https://api.github.com/repos/apriai/Profito-Descargas/releases/latest';
 export const TIMEOUT_API_MS = 4000;
 export const TIMEOUT_DESCARGA_MS = 120000;
 export const NOMBRE_SETUP = 'Profito-Setup.exe';

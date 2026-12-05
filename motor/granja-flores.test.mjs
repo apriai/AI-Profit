@@ -63,10 +63,10 @@ assert.equal(inicioDe({ plan: '50K' }), 50000);
 const conSaldo = tienda();
 aplicarFlores(conSaldo, {
   accountsJson: {
-    accounts: { LFE02588043490023: { id: 'LFE02588043490023', type: 'eval', balance: 25110, dayPnl: 110, start: 25000, plan: '25K' } },
-    live: ['LFE02588043490023'],
+    accounts: { 'LFE0-PRUEBA-025': { id: 'LFE0-PRUEBA-025', type: 'eval', balance: 25110, dayPnl: 110, start: 25000, plan: '25K' } },
+    live: ['LFE0-PRUEBA-025'],
   },
-  colchon: { ok: true, accounts: [{ name: 'LFE02588043490023', type: 'eval', plan: '25K', start: 25000, balance: 25110, current: true }] },
+  colchon: { ok: true, accounts: [{ name: 'LFE0-PRUEBA-025', type: 'eval', plan: '25K', start: 25000, balance: 25110, current: true }] },
 });
 assert.equal(conSaldo.cuentas.length, 1);
 assert.equal(conSaldo.cuentas[0].bal, 25110);

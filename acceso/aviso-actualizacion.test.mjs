@@ -29,8 +29,17 @@ ok(!debePreguntar({ local: '0.10.4', remota: '0.10.5', noEl: '2026-11-13', hoy: 
 ok(debePreguntar({ local: '0.10.4', remota: '0.10.5', noEl: '2026-11-12', hoy: '2026-11-13' }), 'al día siguiente vuelve a preguntar');
 eq(textoAviso('0.10.5'), 'Hay una versión nueva de Profito (0.10.5). ¿Actualizar ahora?');
 
+eq(API_ULTIMA, 'https://api.github.com/repos/apriai/Profito-Descargas/releases/latest');
 const buena = 'https://github.com/apriai/AI-Profit/releases/download/v0.10.5/Profito-Setup.exe';
 eq(urlDeInstalador(buena), buena);
+const estable = 'https://github.com/apriai/Profito-Descargas/releases/latest/download/Profito-Setup.exe';
+eq(urlDeInstalador(estable), estable);
+const assetBodega = 'https://github.com/apriai/Profito-Descargas/releases/download/v0.10.5/Profito-Setup.exe';
+eq(urlDeInstalador(assetBodega), assetBodega);
+const objects = 'https://objects.githubusercontent.com/github-production-release-asset/1/Profito-Setup.exe';
+eq(urlDeInstalador(objects), objects);
+const releaseAssets = 'https://release-assets.githubusercontent.com/github-production-release-asset/1/Profito-Setup.exe';
+eq(urlDeInstalador(releaseAssets), releaseAssets);
 eq(urlDeInstalador('https://evil.example/Profito-Setup.exe'), '');
 eq(urlDeInstalador('http://github.com/apriai/AI-Profit/releases/download/v0.10.5/Profito-Setup.exe'), '');
 eq(urlDeInstalador('https://github.com/apriai/AI-Profit/releases/download/v0.10.5/otro.exe'), '');

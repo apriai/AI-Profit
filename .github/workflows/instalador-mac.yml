@@ -4,6 +4,8 @@
 # - pull_request: igual, artefacto en el chequeo del PR. No crea release.
 # - push a main que cambie VERSION, o etiqueta vX.Y.Z: adjunta el pkg
 #   a la release que ya creó el instalador de Windows. No crea la release.
+#   Después copia el mismo pkg a apriai/Profito-Descargas. Si esa copia falla,
+#   el pkg de AI-Profit sigue publicado.
 name: Instalador macOS
 
 on:
@@ -117,3 +119,23 @@ jobs:
           done
           echo "No adjunté el pkg: no apareció la release $tag. El artefacto del job sí quedó." >&2
           exit 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Publicar el mismo pkg en Profito-Descargas
+        continue-on-error: true
+        env:
+          BODEGA_TOKEN: ${{ secrets.BODEGA_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            tag="${{ github.ref_name }}"
+          else
+            version="$(tr -d '[:space:]' < VERSION)"
+            tag="v$version"
+          fi
+          node .github/scripts/publicar-bodega.mjs --tag "$tag" --asset dist/Profito-Mac.pkg
+          echo "La copia a Profito-Descargas salió $?. El pkg de AI-Profit no depende de eso."
