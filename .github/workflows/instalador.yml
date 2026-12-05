@@ -1,4 +1,7 @@
-# Publica Profito-Setup.exe.
+# Publica Profito-Setup.exe en AI-Profit y copia la misma etiqueta y los
+# mismos archivos a apriai/Profito-Descargas (secret BODEGA_TOKEN).
+# Si el secret falta o esa copia falla, la release de AI-Profit sigue: se avisa
+# y el job no falla. Si la copia sale bien, se comprueban las dos releases/latest.
 # Cuenta como versión nueva:
 # - un push a main que cambie el archivo VERSION (x.y.z), o
 # - un push de una etiqueta vX.Y.Z.
@@ -7,6 +10,8 @@
 # workflows, así que no hay un segundo job: aquí se construye y se publica.
 # La release queda publicada (ni draft ni prerelease). Si la versión es mayor
 # que la Latest actual, se marca Latest para que releases/latest la encuentre.
+# La prueba larga se salta si este árbol ya la tiene en verde. Si no, corre
+# aquí y no se publica cuando falla.
 name: Instalador Windows
 
 on:
@@ -28,9 +33,35 @@ permissions:
   contents: write
 
 jobs:
+  decidir:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+    outputs:
+      correr: ${{ steps.d.outputs.correr }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - id: d
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GRANJA_DECIDIR: release
+          SALTAR_E2E: ${{ github.event_name == 'workflow_dispatch' && (inputs.saltar_e2e == true || inputs.saltar_e2e == 'true') && 'true' || '' }}
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: node .github/scripts/granja-ya-probada.mjs
+
   granja:
-    # Un disparo manual puede saltarse la granja. Un push a main sigue exigiéndola.
-    if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.saltar_e2e == true || inputs.saltar_e2e == 'true')) }}
+    needs: decidir
+    # Solo un «no» explícito la salta. Si la decisión falla o viene vacía, se corre.
+    if: needs.decidir.outputs.correr != 'no'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -56,8 +87,8 @@ jobs:
         run: node motor/granja-e2e.test.mjs
 
   instalador:
-    needs: granja
-    if: ${{ always() && (needs.granja.result == 'success' || needs.granja.result == 'skipped') }}
+    needs: [decidir, granja]
+    if: ${{ always() && needs.decidir.result == 'success' && (needs.granja.result == 'success' || needs.granja.result == 'skipped') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -216,3 +247,17 @@ jobs:
             Write-Output "LATEST $tag"
           }
           Write-Output "PUBLICADO https://github.com/apriai/AI-Profit/releases/download/$tag/Profito-Setup.exe"
+
+      - name: Publicar la misma release en Profito-Descargas
+        if: steps.ver.outputs.publicar == 'true'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          BODEGA_TOKEN: ${{ secrets.BODEGA_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node .github/scripts/publicar-bodega.mjs --tag "${{ steps.ver.outputs.tag }}" --asset dist/Profito-Setup.exe
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output "::warning::Profito-Descargas salió $LASTEXITCODE. La release de AI-Profit ya quedó."
+            exit 0
+          }

@@ -5,7 +5,7 @@ import path from 'node:path';
 export const MOTOR = [
   'tradinglink.mjs', 'colchon.mjs', 'account-size.mjs', 'busy.mjs',
   'estrategias-propias.mjs', 'negocio.mjs', 'orders.mjs', 'rutas.mjs', 'strategies.mjs',
-  'tv-reporte.mjs', 'resumen-tv.mjs', 'descargar-logs.mjs', 'gex.mjs', 'gex-walls.mjs', 'tv-vista-previa.mjs', 'version-api.mjs', 'pnl-sesion.mjs', 'sesion-saldo.mjs',
+  'tv-reporte.mjs', 'resumen-tv.mjs', 'descargar-logs.mjs', 'gex.mjs', 'gex-walls.mjs', 'tv-vista-previa.mjs', 'version-api.mjs', 'tv-identidad.mjs', 'pnl-sesion.mjs', 'sesion-saldo.mjs',
   'pine-algo.mjs', 'rutas-api.mjs', 'ajustar-profito.mjs', 'granja-flores.mjs', 'cuentas.mjs', 'agregar-promediar.mjs', 'eventos-ventana.mjs', 'trades-dia.mjs', 'pine/manifest.json', 'pine/ai-profit-camp-algo.pine', 'pine/gex-put-call-walls.pine', 'pine/session-levels.pine', 'Granja-de-Cuentas-v2.html',
   'sonidos/clic-burbuja.wav', 'sonidos/despertar-wuhu.wav',
 ];

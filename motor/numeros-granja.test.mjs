@@ -163,16 +163,23 @@ function volcarGit(dest) {
   fs.closeSync(fd);
   return r.status === 0 && fs.statSync(dest).size > 100000;
 }
+function traerEtiqueta(dest) {
+  // Checkout corto de CI: la etiqueta no viene con el clone. git fetch usa
+  // las credenciales del checkout, así que sigue funcionando si el repo es privado.
+  const refspecs = [
+    ['fetch', '--depth=1', 'origin', 'refs/tags/v0.13.14:refs/tags/v0.13.14'],
+    ['fetch', '--depth=1', 'origin', 'tag', 'v0.13.14'],
+  ];
+  for (const args of refspecs) {
+    spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+    if (volcarGit(dest)) return true;
+  }
+  return false;
+}
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'numeros-granja-'));
 const viejaPath = path.join(tmp, 'fuente-0.13.14.html');
-if (!volcarGit(viejaPath)) {
-  spawnSync('git', ['-C', repo, 'fetch', '--depth=1', 'origin', 'tag', 'v0.13.14'], { stdio: 'ignore' });
-}
-if (!volcarGit(viejaPath)) {
-  const baja = spawnSync('curl', ['-fsSL', 'https://raw.githubusercontent.com/apriai/AI-Profit/v0.13.14/motor/Granja-de-Cuentas-v2.html', '-o', viejaPath], { encoding: 'utf8' });
-  if (baja.status !== 0 || !fs.existsSync(viejaPath) || fs.statSync(viejaPath).size < 100000) {
-    throw new Error('No pude leer v0.13.14' + (baja.stderr ? ': ' + baja.stderr : ''));
-  }
+if (!volcarGit(viejaPath) && !traerEtiqueta(viejaPath)) {
+  throw new Error('No pude leer v0.13.14 con git show. En un checkout corto hace falta git fetch de la etiqueta.');
 }
 const vieja = fs.readFileSync(viejaPath, 'utf8');
 const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--remote-debugging-port=0', '--user-data-dir=' + path.join(tmp, 'perfil'), '--window-size=1400,1000', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });

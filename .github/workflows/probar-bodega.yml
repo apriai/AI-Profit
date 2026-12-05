@@ -1,0 +1,28 @@
+# Comprueba el token de Profito-Descargas sin publicar una versión.
+# Crea un borrador, sube un archivo de prueba y lo borra. No marca Latest.
+# Este push lo corre antes de mezclar. Después se puede repetir a mano.
+name: Probar bodega
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cursor/profito-descargas-privado-9f41
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Token, subida de prueba y limpieza
+        env:
+          BODEGA_TOKEN: ${{ secrets.BODEGA_TOKEN }}
+        run: node .github/scripts/probar-bodega.mjs

@@ -10,6 +10,19 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Cada pull request debe subir el archivo `VERSION` y agregar una entrada en este `CHANGELOG.md`** (arriba, con la fecha). También hay que actualizar el texto de respaldo `vX.Y.Z` que se ve en la esquina de la granja (`motor/Granja-de-Cuentas-v2.html`, el bloque `tl-version`).
 - La versión actual está en el archivo `VERSION` y se muestra, pequeña, en la esquina inferior derecha de la granja.
 
+## [0.13.24] — 2026-12-05
+### Cambiado
+- **Los instaladores también se publican en `apriai/Profito-Descargas`.** Sigue saliendo la release en este repositorio, con la misma etiqueta y los mismos archivos, marcada Latest. La copia usa el secret `BODEGA_TOKEN`. Si el secret no está o esa copia falla, la release de aquí queda hecha y el job no falla: solo avisa. Si la copia sale bien, se comprueba que `releases/latest` de los dos repositorios apunta a esa etiqueta.
+- **El aviso de actualización y la guía del bot ya no bajan el zip del código.** Consultan la última release de `apriai/Profito-Descargas` y bajan `Profito-Setup.exe` (en Mac, `Profito-Mac.pkg`). Si esa página no responde, no se dice nada. Los hosts permitidos para la descarga siguen siendo los de GitHub.
+- **La prueba larga de la granja corre en el pull request.** En un push a `main` se salta si ese mismo árbol ya la tiene en verde, o si cambió `VERSION` (en ese caso la corre el instalador, salvo que ya haya pasado). Al publicar se salta si ya pasó. Si no se puede comprobar, se corre. Un push directo a `main` que no tenga esa prueba no publica.
+### Notas
+- Incluye el 0.13.23 (PR #121). No cambia botones, estrategias, historial ni P&L.
+
+## [0.13.23] — 2026-12-05
+### Arreglado
+- **Si el puerto 9222 lo responde un programa que no es TradingView, la luz no se pone verde.** La granja lee el User-Agent de `http://127.0.0.1:9222/json/version` y, si nombra otra aplicación (por ejemplo Fifine Genie), muestra «Fifine Genie está usando el puerto de TradingView (9222). Ciérralo y vuelve a abrir Profito.» y lo anota una vez. Si esa lectura no llega, el JSON no se entiende o el nombre es genérico, todo sigue igual que en 0.13.22. No cambia cómo se abre TradingView ni el puerto.
+- **«guardar 401» y «guardar 403» se leen en español.** La burbuja dice: entra en la ventana de TradingView que abrió Profito, inicia sesión y abre un gráfico (NQ).
+
 ## [0.13.22] — 2026-12-04
 ### Arreglado
 - **El resumen y la celebración salen al cerrar, sin esperar el informe.** El P&L exacto se publica en el mismo cierre, antes de armar el Markdown del día. El informe se escribe después y solo lee la sesión, no el registro entero. El detalle de un trade y el dibujo en TradingView tampoco recorren el archivo completo cuando el cierre está en la cola. El texto del informe, el P&L, los puntos, la estrategia y el historial no cambian.

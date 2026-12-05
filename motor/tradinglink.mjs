@@ -17,6 +17,7 @@ import { rulesFor, maxQtyFor } from './account-size.mjs';
 import { tipoDe, inicioDe } from './granja-flores.mjs';
 import { debeGuardarSaldo, esPapel, filtroFondeadas } from './cuentas.mjs';
 import { textoVersion } from './version-api.mjs';
+import { avisoUnaVez, juzgarVersionCdp } from './tv-identidad.mjs';
 import { anotarPuntos, cerrarSesion, cierreDesdeEjecuciones, roundTrips } from './pnl-sesion.mjs';
 import { leerEventosDesde, inicioDiaFarm, cargarEventosDetalle } from './eventos-ventana.mjs';
 import { crearAlgoTv } from './pine-algo.mjs';
@@ -429,12 +430,20 @@ const vistaPrevia = createVistaPrevia({
   dibujar: async (expr) => { const E = await cdpEvaluator(9222); try { return await E.evaluate(expr); } finally { try { E.close(); } catch {} } },
 });
 let conn = { at: 0, v: null };
+let avisoTv = '';
 async function conexion() { if (conn.v && Date.now() - conn.at < 10000) return conn.v;
-  let cdp = false; try { const ac = new AbortController(); setTimeout(() => ac.abort(), 1500); cdp = (await fetch('http://127.0.0.1:9222/json/version', { signal: ac.signal })).ok; } catch {}
+  let cdp = false, aviso = '';
+  try {
+    const ac = new AbortController(); setTimeout(() => ac.abort(), 1500);
+    const res = await fetch('http://127.0.0.1:9222/json/version', { signal: ac.signal });
+    cdp = res.ok;
+    if (res.ok) { const j = juzgarVersionCdp(await res.text(), true); if (j.ajeno) { cdp = false; aviso = j.aviso; } }
+  } catch {}
+  const vez = avisoUnaVez(avisoTv, aviso); avisoTv = vez.actual; if (vez.escribir) console.log('tv:', aviso);
   const st = colchon.status(); let tdv = conn.v ? conn.v.tradovate : false, real = false, cuenta = conn.v ? conn.v.cuenta : null, broker = conn.v ? conn.v.broker : null;
   if (cdp && st.state !== 'running') { try { const c = await Promise.race([colchon.check(), sleep(4000).then(() => null)]); if (c && c.account) { broker = c.account.broker || c.account.brokerId || null; tdv = /tradovate/i.test(`${broker} ${c.account.brokerId || ''}`) && !!c.account.name; real = !!c.real; cuenta = maskId(c.account.name); } } catch {} }
   if (!cdp) tdv = false; if (st.state === 'running' && st.mode === 'real') real = true;
-  conn = { at: Date.now(), v: { servidor: true, tradingview: cdp, tradovate: tdv, broker, real, cuenta, lecturaOk: !state.error, actualizado: state.updated } }; return conn.v; }
+  conn = { at: Date.now(), v: { servidor: true, tradingview: cdp, tradingviewAviso: aviso, tradovate: tdv, broker, real, cuenta, lecturaOk: !state.error, actualizado: state.updated } }; return conn.v; }
 const negocioH = negocio({ dir: DIR, port: PORT, day: () => diaFarm() }); // /api/negocio: copia del historial del Negocio (negocio.json)
 const propiasH = estrategiasPropias({ port: PORT }); // /api/estrategias-propias: estrategias de esta computadora (raíz, no se sube)
 aplicarNetoGuardado();

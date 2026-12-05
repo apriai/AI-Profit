@@ -1,5 +1,9 @@
-# La granja de punta a punta. Si falla, no se mezcla: el instalador de
-# Windows también la corre y no publica la release cuando esta prueba sale mal.
+# La granja de punta a punta. En el pull request siempre corre: es la prueba
+# que tiene que estar en verde antes de mezclar.
+# En un push a main se salta si ese mismo árbol ya la tiene en verde, o si
+# cambió VERSION: en ese caso la corre el instalador de Windows antes de
+# publicar, salvo que ya haya pasado. Si no se puede comprobar, se corre.
+# Un push directo a main, sin pull request y sin cambio de VERSION, no se salta.
 name: Probar granja
 
 on:
@@ -12,7 +16,33 @@ permissions:
   contents: read
 
 jobs:
+  decidir:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+    outputs:
+      correr: ${{ steps.d.outputs.correr }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - id: d
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GRANJA_DECIDIR: prueba
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: node .github/scripts/granja-ya-probada.mjs
+
   granja:
+    needs: decidir
+    if: needs.decidir.outputs.correr != 'no'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

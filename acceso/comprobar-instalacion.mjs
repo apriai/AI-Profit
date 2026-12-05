@@ -8,9 +8,11 @@ import { pathToFileURL } from 'node:url';
 // La versión del programa no se fija aquí: es la del archivo VERSION de la carpeta
 // o, con --ultima, la etiqueta de la última release publicada.
 export const PIN = {
-  repo: 'apriai/AI-Profit',
-  ultimaRelease: 'https://api.github.com/repos/apriai/AI-Profit/releases/latest',
-  paginaUltima: 'https://github.com/apriai/AI-Profit/releases/latest',
+  repo: 'apriai/Profito-Descargas',
+  ultimaRelease: 'https://api.github.com/repos/apriai/Profito-Descargas/releases/latest',
+  paginaUltima: 'https://github.com/apriai/Profito-Descargas/releases/latest',
+  instaladorWin: 'https://github.com/apriai/Profito-Descargas/releases/latest/download/Profito-Setup.exe',
+  instaladorMac: 'https://github.com/apriai/Profito-Descargas/releases/latest/download/Profito-Mac.pkg',
   nodeVersion: 'v22.23.4',
   nodeZip: 'node-v22.23.4-win-x64.zip',
   nodeUrl: 'https://nodejs.org/dist/v22.23.4/node-v22.23.4-win-x64.zip',
@@ -42,8 +44,13 @@ const CODIGO = [
   'tradingview-mcp/node_modules/commander/index.js',
 ];
 
-export function archivoZip(tag) {
-  return `https://github.com/apriai/AI-Profit/archive/refs/tags/${tag}.zip`;
+export const INSTALADOR_WIN = PIN.instaladorWin;
+export const INSTALADOR_MAC = PIN.instaladorMac;
+
+export function urlInstalador(nombre = 'Profito-Setup.exe') {
+  if (nombre === 'Profito-Setup.exe') return INSTALADOR_WIN;
+  if (nombre === 'Profito-Mac.pkg') return INSTALADOR_MAC;
+  return '';
 }
 
 export function versionDeTag(tag) {

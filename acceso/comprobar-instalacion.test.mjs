@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { PIN, GUIA_ID, MARCADOR, sha256De, clasificarCarpeta, marcarGuia, comprobar, sonda, ultimaRelease, versionDeTag, archivoZip } from './comprobar-instalacion.mjs';
+import { PIN, GUIA_ID, MARCADOR, sha256De, clasificarCarpeta, marcarGuia, comprobar, sonda, ultimaRelease, versionDeTag, urlInstalador, INSTALADOR_WIN, INSTALADOR_MAC } from './comprobar-instalacion.mjs';
 
 let n = 0;
 const ok = (c, m) => { assert.ok(c, m); n++; };
@@ -11,9 +11,14 @@ const eq = (a, b, m) => { assert.deepEqual(a, b, m); n++; };
 eq(sha256De(Buffer.from('abc')), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
 eq(PIN.nodeSha256, 'cbc74b5e0982c9dbb41525fd8fb5dcd32fbee237863f7829072f4639a1ce5f20');
 eq(PIN.producto, undefined, 'la versión del programa no va fijada');
-eq(PIN.ultimaRelease, 'https://api.github.com/repos/apriai/AI-Profit/releases/latest');
+eq(PIN.ultimaRelease, 'https://api.github.com/repos/apriai/Profito-Descargas/releases/latest');
+eq(PIN.paginaUltima, 'https://github.com/apriai/Profito-Descargas/releases/latest');
+eq(INSTALADOR_WIN, 'https://github.com/apriai/Profito-Descargas/releases/latest/download/Profito-Setup.exe');
+eq(INSTALADOR_MAC, 'https://github.com/apriai/Profito-Descargas/releases/latest/download/Profito-Mac.pkg');
+eq(urlInstalador('Profito-Setup.exe'), INSTALADOR_WIN);
+eq(urlInstalador('Profito-Mac.pkg'), INSTALADOR_MAC);
+eq(urlInstalador('codigo.zip'), '');
 eq(versionDeTag('v0.10.1'), '0.10.1');
-eq(archivoZip('v0.10.1'), 'https://github.com/apriai/AI-Profit/archive/refs/tags/v0.10.1.zip');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'profito-guia-'));
 eq(clasificarCarpeta(dir).estado, 'vacio');
@@ -87,7 +92,10 @@ const script = fs.readFileSync(new URL('./comprobar-instalacion.mjs', import.met
 const todo = guia + pasos + problemas + comp + script;
 const notas = fs.readFileSync(new URL('../docs/instalacion/notas-internas.md', import.meta.url), 'utf8');
 const leeme = fs.readFileSync(new URL('../docs/instalacion/LEEME.md', import.meta.url), 'utf8');
-for (const pieza of [PIN.nodeSha256, PIN.nodeVersion, PIN.nodeUrl, 'SHASUMS256.txt', '404', 'releases/latest', 'tag_name']) ok(todo.includes(pieza), pieza);
+for (const pieza of [PIN.nodeSha256, PIN.nodeVersion, PIN.nodeUrl, 'SHASUMS256.txt', '404', 'releases/latest', 'tag_name', INSTALADOR_WIN, INSTALADOR_MAC]) ok(todo.includes(pieza), pieza);
+ok(guia.includes(INSTALADOR_WIN) && guia.includes(INSTALADOR_MAC));
+ok(pasos.includes(INSTALADOR_WIN));
+ok(!/archive\/refs\/tags/.test(guia + pasos + problemas + comp + leeme + script), 'la guía ya no baja el zip del código');
 // ninguna versión de programa fija en la guía, los documentos ni el README (solo el Node portable)
 const sinNode = (guia + pasos + problemas + comp + leeme + notas + readme.split('\n').find(l => l.includes('INSTALAR-CON-GROKBOT.md'))).replaceAll('22.23.4', '');
 ok(!/(?<![\d.])v?\d+\.\d+\.\d+(?![\d.])/.test(sinNode.replaceAll('127.0.0.1', '')), 'hay una versión fija');
