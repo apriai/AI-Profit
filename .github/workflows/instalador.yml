@@ -211,7 +211,8 @@ jobs:
           gh release view --json tagName --jq .tagName 1>$null 2>$null
           if ($LASTEXITCODE -eq 0) {
             $actual = (gh release view --json tagName --jq .tagName).Trim()
-            if (-not (EsMayor $tag $actual)) { $marcarLatest = $false }
+            # La misma etiqueta ya publicada sigue siendo Latest. Solo se apaga si hay una más nueva.
+            if ($actual -and ($actual -ne $tag) -and -not (EsMayor $tag $actual)) { $marcarLatest = $false }
           }
           $latestFlag = "--latest"
           if (-not $marcarLatest) { $latestFlag = "--latest=false" }
@@ -241,7 +242,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "gh release edit $tag --latest salio $LASTEXITCODE" }
             $api = (gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name).Trim()
             if ($api -ne $tag) { throw "La API releases/latest devolvio '$api', no $tag" }
-            $hdr = curl.exe -sI "https://github.com/${{ github.repository }}/releases/latest"
+            # curl.exe escribe una línea por cabecera. En PowerShell eso es un arreglo,
+            # y -notmatch sobre un arreglo sale verdadero si alguna línea no coincide.
+            $hdr = (curl.exe -sI "https://github.com/${{ github.repository }}/releases/latest" | Out-String)
             Write-Output $hdr
             if ($hdr -notmatch [regex]::Escape("/releases/tag/$tag")) { throw "https://github.com/${{ github.repository }}/releases/latest no redirige a $tag" }
             Write-Output "LATEST $tag"
