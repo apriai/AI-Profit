@@ -26,3 +26,26 @@ jobs:
         env:
           BODEGA_TOKEN: ${{ secrets.BODEGA_TOKEN }}
         run: node .github/scripts/probar-bodega.mjs
+
+  # Un solo uso: el job de Windows creó v0.13.24 y falló el chequeo de
+  # redirección, así que el exe no se copió. Este job baja el exe ya publicado
+  # en AI-Profit y lo sube a Profito-Descargas. Se quita en el commit siguiente.
+  copiar-exe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Subir Profito-Setup.exe a Profito-Descargas
+        env:
+          BODEGA_TOKEN: ${{ secrets.BODEGA_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          curl -fL --retry 3 -o dist/Profito-Setup.exe "https://github.com/apriai/AI-Profit/releases/download/v0.13.24/Profito-Setup.exe"
+          test "$(stat -c%s dist/Profito-Setup.exe)" -gt 10000000
+          node .github/scripts/publicar-bodega.mjs --tag v0.13.24 --asset dist/Profito-Setup.exe | tee bodega.log
+          grep -q "BODEGA ok:" bodega.log
