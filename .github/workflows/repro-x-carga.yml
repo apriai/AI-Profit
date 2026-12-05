@@ -1,0 +1,86 @@
+# Reproduce el fallo intermitente de la × (run 46941106989).
+# Dos jobs a la vez, cada uno con la CPU ocupada, repiten el selector 15 veces.
+# No publica nada. No está pensado para mezclarse a main.
+name: Repro × bajo carga
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/repro-x-carga.yml
+
+permissions:
+  contents: read
+
+jobs:
+  granja-a:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Chrome
+        run: |
+          set -euo pipefail
+          if ! command -v google-chrome >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y wget ca-certificates
+            wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+            sudo apt-get install -y /tmp/chrome.deb || sudo apt-get install -y -f
+          fi
+          google-chrome --version
+      - name: La × 15 veces con la CPU ocupada
+        run: |
+          set -uo pipefail
+          python3 -c 'while True: pass' &
+          stress=$!
+          ok=0
+          fail=0
+          for i in $(seq 1 15); do
+            if node motor/estrategia-selector.test.mjs; then
+              ok=$((ok+1))
+              echo "A$i OK ok=$ok fail=$fail"
+            else
+              fail=$((fail+1))
+              echo "A$i FAIL ok=$ok fail=$fail"
+            fi
+          done
+          kill "$stress" || true
+          echo "RESULT_A ok=$ok fail=$fail"
+          test "$fail" -eq 0
+  granja-b:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Chrome
+        run: |
+          set -euo pipefail
+          if ! command -v google-chrome >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y wget ca-certificates
+            wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+            sudo apt-get install -y /tmp/chrome.deb || sudo apt-get install -y -f
+          fi
+          google-chrome --version
+      - name: La × 15 veces con la CPU ocupada
+        run: |
+          set -uo pipefail
+          python3 -c 'while True: pass' &
+          stress=$!
+          ok=0
+          fail=0
+          for i in $(seq 1 15); do
+            if node motor/estrategia-selector.test.mjs; then
+              ok=$((ok+1))
+              echo "B$i OK ok=$ok fail=$fail"
+            else
+              fail=$((fail+1))
+              echo "B$i FAIL ok=$ok fail=$fail"
+            fi
+          done
+          kill "$stress" || true
+          echo "RESULT_B ok=$ok fail=$fail"
+          test "$fail" -eq 0
