@@ -27,5 +27,6 @@ jobs:
           node motor/pine-sintaxis.test.mjs
           node motor/gex-walls.test.mjs
           node motor/pine-algo.test.mjs
+          node motor/tv-identidad.test.mjs
           node motor/version-api.test.mjs
           node motor/apertura-celebracion.test.mjs
